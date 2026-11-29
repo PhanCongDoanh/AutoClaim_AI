@@ -1,5 +1,6 @@
+import { AxiosError } from 'axios'
 import { AlertCircle, ArrowLeft, CircleCheck, RotateCw } from 'lucide-react'
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { SelectVehiclePrompt } from '@/components/inspection/SelectVehiclePrompt'
@@ -9,32 +10,68 @@ import { Card } from '@/components/ui/card'
 import { CarIllustration } from '@/components/vehicle/CarIllustration'
 import { VehicleStatusBadge } from '@/components/vehicle/VehicleStatusBadge'
 import { useSessionResults } from '@/hooks/useSessionResults'
-import { useVehicles } from '@/hooks/useVehicles'
 import { formatDateTime } from '@/lib/format'
+import type { AdminVehiclesLocationState } from '@/pages/admin/vehicles/vehicleLocationState'
 import { getErrorMessage, isConflictError } from '@/services/apiClient'
 import { vehicleService } from '@/services/vehicleService'
 import type { VehicleResponse } from '@/types'
 import { ConfirmActionDialog } from './check-out/ConfirmActionDialog'
-import type { DashboardLocationState } from './dashboardState'
 import { MaintenanceDamageList } from './maintenance/MaintenanceDamageList'
 import { MaintenanceNotesCard, MaintenanceReportCard } from './maintenance/MaintenanceSidePanel'
 
-const BACK_TO_MAINTENANCE_STATE: DashboardLocationState = { tab: 'MAINTENANCE' }
+const ADMIN_VEHICLES_PATH = '/admin/vehicles'
+const BACK_TO_MAINTENANCE_STATE: AdminVehiclesLocationState = { tab: 'MAINTENANCE' }
+
+interface MaintenanceLoadState {
+  requestKey: string
+  vehicle: VehicleResponse | null
+  notInMaintenance: boolean
+  error: string | null
+}
 
 /**
- * Mockups 15–16: maintenance record of one vehicle (`/staff/maintenance/:vehicleId`). The vehicle is looked up in
- * `GET /vehicles?status=MAINTENANCE`, so a stale link (vehicle already repaired) shows a notice instead.
+ * Admin-only maintenance record of one vehicle (`/admin/maintenance/:vehicleId`).
+ * Loads via `GET /api/vehicles/{id}/maintenance` (guarded by `hasRole('ADMIN')`).
  */
 export default function Maintenance() {
   const { vehicleId } = useParams()
-  const { vehicles, isLoading, error, refetch } = useVehicles('MAINTENANCE')
-  const vehicle = vehicles.find((item) => item.vehicleId === vehicleId)
+  const [reloadCount, setReloadCount] = useState(0)
+  const [state, setState] = useState<MaintenanceLoadState | null>(null)
+  const requestKey = `${vehicleId ?? ''}|${reloadCount}`
+
+  useEffect(() => {
+    if (!vehicleId) return
+    let ignore = false
+    vehicleService
+      .getMaintenanceVehicle(vehicleId)
+      .then((vehicle) => {
+        if (!ignore) setState({ requestKey, vehicle, notInMaintenance: false, error: null })
+      })
+      .catch((err: unknown) => {
+        if (ignore) return
+        const status = err instanceof AxiosError ? err.response?.status : undefined
+        if (status === 404 || status === 409) {
+          setState({ requestKey, vehicle: null, notInMaintenance: true, error: null })
+        } else {
+          setState({ requestKey, vehicle: null, notInMaintenance: false, error: getErrorMessage(err) })
+        }
+      })
+    return () => {
+      ignore = true
+    }
+  }, [vehicleId, requestKey])
+
+  const refetch = useCallback(() => setReloadCount((count) => count + 1), [])
+  const isLoading = Boolean(vehicleId) && state?.requestKey !== requestKey
+  const vehicle = isLoading ? null : (state?.vehicle ?? null)
+  const error = isLoading ? null : (state?.error ?? null)
+  const notInMaintenance = !vehicleId || (!isLoading && Boolean(state?.notInMaintenance))
 
   return (
     <section className="space-y-6">
       <div>
         <Button asChild variant="link" size="sm" className="h-auto px-0 text-muted-foreground">
-          <Link to="/staff" state={BACK_TO_MAINTENANCE_STATE}>
+          <Link to={ADMIN_VEHICLES_PATH} state={BACK_TO_MAINTENANCE_STATE}>
             <ArrowLeft />
             Quay lại tab Bảo trì
           </Link>
@@ -53,8 +90,13 @@ export default function Maintenance() {
             Thử lại
           </Button>
         </Card>
-      ) : !vehicle ? (
-        <SelectVehiclePrompt reason="Xe này không còn ở trạng thái Bảo trì (có thể đã được sửa xong) hoặc không tồn tại." />
+      ) : notInMaintenance || !vehicle ? (
+        <SelectVehiclePrompt
+          reason="Xe này không còn ở trạng thái Bảo trì (có thể đã được sửa xong) hoặc không tồn tại."
+          backTo={ADMIN_VEHICLES_PATH}
+          backState={BACK_TO_MAINTENANCE_STATE}
+          backLabel="Về Quản lý xe"
+        />
       ) : (
         <MaintenanceRecord key={vehicle.vehicleId} vehicle={vehicle} onStale={refetch} />
       )}
@@ -64,7 +106,7 @@ export default function Maintenance() {
 
 interface MaintenanceRecordProps {
   vehicle: VehicleResponse
-  /** Reloads the maintenance list (e.g. the vehicle was released in another tab). */
+  /** Reloads the maintenance record (e.g. the vehicle was released in another tab). */
   onStale: () => void
 }
 
@@ -86,14 +128,14 @@ function MaintenanceRecord({ vehicle, onStale }: MaintenanceRecordProps) {
       const response = await vehicleService.completeMaintenance(vehicle.vehicleId, {
         maintenanceNotes: trimmed || undefined,
       })
-      const state: DashboardLocationState = {
+      const nextState: AdminVehiclesLocationState = {
         maintenanceCompleted: {
           model: vehicle.model,
           licensePlate: vehicle.licensePlate,
           notesSaved: response.notesSaved ?? null,
         },
       }
-      navigate('/staff', { state })
+      navigate(ADMIN_VEHICLES_PATH, { state: nextState })
     } catch (err) {
       toast.error('Chưa đưa được xe về Sẵn sàng', { description: getErrorMessage(err) })
       setIsSubmitting(false)
@@ -117,12 +159,12 @@ function MaintenanceRecord({ vehicle, onStale }: MaintenanceRecordProps) {
       <StickyActionBar
         info={
           <span>
-            Sau khi sửa xong, xe sẽ trở về tab <strong className="text-emerald-700">Sẵn sàng</strong>
+            Sau khi hoàn tất bảo trì, xe sẽ trở về tab <strong className="text-emerald-700">Sẵn sàng</strong>
           </span>
         }
       >
         <Button asChild variant="secondary">
-          <Link to="/staff" state={BACK_TO_MAINTENANCE_STATE}>
+          <Link to={ADMIN_VEHICLES_PATH} state={BACK_TO_MAINTENANCE_STATE}>
             Đóng
           </Link>
         </Button>
@@ -132,7 +174,7 @@ function MaintenanceRecord({ vehicle, onStale }: MaintenanceRecordProps) {
           disabled={isSubmitting}
         >
           <CircleCheck />
-          Đã sửa xong
+          Hoàn tất bảo trì
         </Button>
       </StickyActionBar>
 
@@ -141,7 +183,7 @@ function MaintenanceRecord({ vehicle, onStale }: MaintenanceRecordProps) {
         onOpenChange={setIsConfirmOpen}
         tone="success"
         icon={<CircleCheck />}
-        title="Xác nhận xe đã sửa xong?"
+        title="Xác nhận hoàn tất bảo trì?"
         description={
           <>
             <strong className="text-foreground">

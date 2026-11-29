@@ -48,10 +48,9 @@ public class AdminService {
     }
 
     public List<VehicleResponseDto> getAllVehicles() {
-        return vehicleRepository.findByIsDeletedFalseOrderByCreatedAtDesc()
-                .stream()
-                .map(vehicleService::toVehicleResponseDto)
-                .toList();
+        return vehicleService.toVehicleResponseDtos(
+                vehicleRepository.findByIsDeletedFalseOrderByCreatedAtDesc()
+        );
     }
 
     @Transactional

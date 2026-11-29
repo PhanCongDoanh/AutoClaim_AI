@@ -3,7 +3,6 @@ import {
   Camera,
   Car,
   History,
-  Loader2,
   LogOut,
   MoreHorizontal,
   Pencil,
@@ -13,7 +12,8 @@ import {
   Trash2,
   Wrench,
 } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { PAGE_PRIMARY_ACTION_CLASS, PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
@@ -31,12 +31,11 @@ import { VehicleStatusTabs } from '@/components/vehicle/VehicleStatusTabs'
 import { VEHICLE_STATUS_META } from '@/components/vehicle/vehicleStatus'
 import { useAdminVehicles } from '@/hooks/useAdminVehicles'
 import { cn } from '@/lib/utils'
-import { getErrorMessage } from '@/services/apiClient'
-import { vehicleService } from '@/services/vehicleService'
 import type { UUID, VehicleResponse, VehicleStatus } from '@/types'
 import { DeleteVehicleDialog } from './vehicles/DeleteVehicleDialog'
 import { normalizePlate } from './vehicles/licensePlate'
 import { VehicleFormSheet } from './vehicles/VehicleFormSheet'
+import type { AdminVehiclesLocationState } from './vehicles/vehicleLocationState'
 
 interface FormState {
   open: boolean
@@ -56,14 +55,41 @@ function matchesSearch(vehicle: VehicleResponse, query: string): boolean {
   )
 }
 
+function getInitialStatus(state: AdminVehiclesLocationState | null): VehicleStatus {
+  if (state?.maintenanceCompleted) return 'AVAILABLE'
+  return state?.tab ?? 'AVAILABLE'
+}
+
 export default function VehicleManagement() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const locationState = location.state as AdminVehiclesLocationState | null
+  const maintenanceCompleted = locationState?.maintenanceCompleted
+
   const { vehicles, isLoading, error, refetch } = useAdminVehicles()
 
-  const [status, setStatus] = useState<VehicleStatus>('AVAILABLE')
+  const [status, setStatus] = useState<VehicleStatus>(() => getInitialStatus(locationState))
   const [search, setSearch] = useState('')
   const [formState, setFormState] = useState<FormState>({ open: false, vehicle: null })
   const [deleteTarget, setDeleteTarget] = useState<VehicleResponse | null>(null)
-  const [completingId, setCompletingId] = useState<UUID | null>(null)
+
+  useEffect(() => {
+    if (!maintenanceCompleted) return
+    const { model, licensePlate, notesSaved } = maintenanceCompleted
+    const id = `maintenance-done-${licensePlate}`
+    if (notesSaved === false) {
+      toast.success('Đã đưa xe về Sẵn sàng (không có lượt thuê để lưu ghi chú)', {
+        id,
+        description: `${model} · ${licensePlate}`,
+      })
+    } else {
+      toast.success('Đã hoàn tất bảo trì', {
+        id,
+        description: `${model} · ${licensePlate} đã về tab Sẵn sàng.`,
+      })
+    }
+    navigate(location.pathname, { replace: true, state: null })
+  }, [maintenanceCompleted, navigate, location.pathname])
 
   /** Instant feedback only; the backend also counts soft-deleted vehicles and has the final say. */
   const isPlateTaken = useCallback(
@@ -108,19 +134,6 @@ export default function VehicleManagement() {
     refetch()
   }
 
-  async function handleCompleteMaintenance(vehicle: VehicleResponse) {
-    setCompletingId(vehicle.vehicleId)
-    try {
-      await vehicleService.completeMaintenance(vehicle.vehicleId)
-      toast.success('Đã hoàn tất bảo trì', { description: `${vehicle.model} chuyển sang Sẵn sàng.` })
-      refetch()
-    } catch (err) {
-      toast.error('Không cập nhật được trạng thái', { description: getErrorMessage(err) })
-    } finally {
-      setCompletingId(null)
-    }
-  }
-
   function renderTab(tabStatus: VehicleStatus) {
     if (isLoading) return <VehicleGridSkeleton />
 
@@ -154,6 +167,7 @@ export default function VehicleManagement() {
           <VehicleCard
             key={vehicle.vehicleId}
             vehicle={vehicle}
+            showMaintenanceSummary
             menu={
               <VehicleActionsMenu
                 vehicle={vehicle}
@@ -161,13 +175,7 @@ export default function VehicleManagement() {
                 onDelete={() => setDeleteTarget(vehicle)}
               />
             }
-            actions={
-              <AdminCardAction
-                vehicle={vehicle}
-                isCompleting={completingId === vehicle.vehicleId}
-                onCompleteMaintenance={handleCompleteMaintenance}
-              />
-            }
+            actions={<AdminCardAction vehicle={vehicle} />}
           />
         ))}
       </div>
@@ -179,7 +187,7 @@ export default function VehicleManagement() {
       <PageHeader
         icon={Car}
         title="Quản lý xe"
-        description="Chọn xe khách muốn thuê để bắt đầu Check-in."
+        description="Quản lý danh mục xe, theo dõi tình trạng cho thuê và xử lý hồ sơ bảo trì."
         actions={
           <>
             <div className="relative sm:w-[340px] xl:w-[370px]">
@@ -278,23 +286,18 @@ function VehicleActionsMenu({ vehicle, onEdit, onDelete }: VehicleActionsMenuPro
   )
 }
 
-interface AdminCardActionProps {
-  vehicle: VehicleResponse
-  isCompleting: boolean
-  onCompleteMaintenance: (vehicle: VehicleResponse) => void
-}
-
-function AdminCardAction({ vehicle, isCompleting, onCompleteMaintenance }: AdminCardActionProps) {
+function AdminCardAction({ vehicle }: { vehicle: VehicleResponse }) {
   if (vehicle.status === 'MAINTENANCE') {
     return (
       <Button
-        variant="soft"
-        className={VEHICLE_CARD_ACTION_CLASS}
-        disabled={isCompleting}
-        onClick={() => onCompleteMaintenance(vehicle)}
+        asChild
+        variant="secondary"
+        className={cn(VEHICLE_CARD_ACTION_CLASS, 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50')}
       >
-        {isCompleting ? <Loader2 className="animate-spin" /> : <Wrench />}
-        Hoàn tất bảo trì
+        <Link to={`/admin/maintenance/${vehicle.vehicleId}`}>
+          <Wrench />
+          Xem bảo trì
+        </Link>
       </Button>
     )
   }
