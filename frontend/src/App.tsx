@@ -41,7 +41,7 @@ const router = createBrowserRouter([
           { index: true, element: <Dashboard /> },
           { path: 'check-in', element: <CheckIn /> },
           { path: 'check-out', element: <CheckOut /> },
-          { path: 'maintenance/:vehicleId', element: <Maintenance /> },
+          { path: 'maintenance/*', element: <Navigate to="/staff" replace /> },
           { path: 'history', element: <History /> },
           { path: 'history/:checkOutSessionId', element: <HistoryDetail /> },
           { path: '*', element: <NotFound /> },
@@ -58,6 +58,7 @@ const router = createBrowserRouter([
         children: [
           { index: true, element: <Navigate to="vehicles" replace /> },
           { path: 'vehicles', element: <VehicleManagement /> },
+          { path: 'maintenance/:vehicleId', element: <Maintenance /> },
           { path: 'staff', element: <StaffManagement /> },
           { path: 'history', element: <InspectionHistory /> },
           { path: 'history/:checkOutSessionId', element: <InspectionHistoryDetail /> },

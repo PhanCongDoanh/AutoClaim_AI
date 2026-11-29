@@ -21,6 +21,8 @@ interface VehicleCardProps {
   onSelect?: (vehicle: VehicleResponse) => void
   /** Highlights the card (e.g. while its details sheet is open). */
   selected?: boolean
+  /** Shows the red damage-count / summary line on MAINTENANCE cards (Admin only). */
+  showMaintenanceSummary?: boolean
 }
 
 /** Classes for the full-width tinted action button at the bottom of a card. */
@@ -33,7 +35,14 @@ function getMaintenanceSummary({ damageCount, damageSummary }: VehicleResponse):
   return `${damageCount} hư hại mới${damageSummary ? ` · ${damageSummary}` : ''}`
 }
 
-export function VehicleCard({ vehicle, menu, actions, onSelect, selected = false }: VehicleCardProps) {
+export function VehicleCard({
+  vehicle,
+  menu,
+  actions,
+  onSelect,
+  selected = false,
+  showMaintenanceSummary = false,
+}: VehicleCardProps) {
   const { vehicleId, model, licensePlate, seats, status, avatarUrl } = vehicle
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const isRented = status === 'RENTED'
@@ -74,16 +83,10 @@ export function VehicleCard({ vehicle, menu, actions, onSelect, selected = false
         )
       )}
       {status === 'MAINTENANCE' && (
-        <Button
-          asChild
-          variant="secondary"
-          className={cn(VEHICLE_CARD_ACTION_CLASS, 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50')}
-        >
-          <Link to={`/staff/maintenance/${vehicleId}`}>
-            <Wrench />
-            Xem bảo trì
-          </Link>
-        </Button>
+        <div className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 text-[13px] font-medium text-amber-800">
+          <Wrench className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+          <span className="truncate">Đang bảo trì · Chờ quản trị viên xử lý</span>
+        </div>
       )}
     </>
   )
@@ -161,8 +164,7 @@ export function VehicleCard({ vehicle, menu, actions, onSelect, selected = false
           </div>
         )}
 
-        {/* Mockup 14: staff card only (admin cards pass their own `actions`). */}
-        {status === 'MAINTENANCE' && actions === undefined && (
+        {status === 'MAINTENANCE' && showMaintenanceSummary && (
           <p className="flex items-start gap-2 border-t border-slate-100 pt-3 text-[13px] font-medium text-red-600">
             <TriangleAlert className="mt-px h-4 w-4 shrink-0" />
             <span className="line-clamp-2">{getMaintenanceSummary(vehicle)}</span>

@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -48,7 +49,15 @@ public class VehicleController {
         return ResponseEntity.ok(vehicleService.getReferenceImages(id));
     }
 
-    @Operation(summary = "Complete vehicle maintenance", description = "MAINTENANCE → AVAILABLE. maintenanceNotes (max 1000 chars, else 400) are stored on the latest COMPLETED booking; without one the vehicle is still released and notesSaved=false. 409 when the vehicle is not under maintenance.")
+    @Operation(summary = "Get maintenance record for one vehicle (Admin only)", description = "Returns maintenance metadata for a single vehicle currently in MAINTENANCE status. 403 for non-ADMIN, 404 when not found, 409 when not under maintenance.")
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping("/{id}/maintenance")
+    public ResponseEntity<VehicleResponseDto> getMaintenanceVehicle(@PathVariable UUID id) {
+        return ResponseEntity.ok(vehicleService.getMaintenanceVehicle(id));
+    }
+
+    @Operation(summary = "Complete vehicle maintenance (Admin only)", description = "MAINTENANCE → AVAILABLE. maintenanceNotes (max 1000 chars, else 400) are stored on the latest COMPLETED booking; without one the vehicle is still released and notesSaved=false. 403 for non-ADMIN, 409 when the vehicle is not under maintenance.")
+    @PreAuthorize("hasRole('ADMIN')")
     @PatchMapping("/{id}/complete-maintenance")
     public ResponseEntity<VehicleResponseDto> completeMaintenance(
             @PathVariable UUID id,
