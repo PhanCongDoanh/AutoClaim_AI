@@ -20,5 +20,5 @@ export function useInspectionHistory(
   query: AdminInspectionHistoryQuery | null,
   scope: HistoryScope = 'staff',
 ): InspectionHistoryState {
-  return useParamQuery(query, LOADERS[scope], { errorTitle: 'Không tải được lịch sử kiểm định' })
+  return useParamQuery(query, LOADERS[scope], { errorTitle: 'Không tải được lịch sử thuê xe' })
 }

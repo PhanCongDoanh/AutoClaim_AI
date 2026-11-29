@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bg3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
+    <linearGradient id="bodyGrad3" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#cbd5e1" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background & Ground -->
+  <rect width="320" height="200" fill="url(#bg3)" />
+  <rect y="152" width="320" height="48" fill="#cbd5e1" />
+  <g opacity="0.8">
+    <rect x="20" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="100" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="180" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="260" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+  </g>
+
+  <!-- Ground Shadow -->
+  <ellipse cx="160" cy="158" rx="125" ry="8" fill="#94a3b8" opacity="0.5" />
+
+  <!-- Car Body: Left Side Facing Left -->
+  <path
+    d="M284 146V122Q282 110 258 107L216 102L180 76Q170 68 152 68H98Q80 68 66 80L40 102L20 106Q8 109 8 122V146Z"
+    fill="url(#bodyGrad3)"
+    stroke="#64748b"
+    stroke-width="1.5"
+  />
+
+  <!-- Windows (Driver Side) -->
+  <!-- Front window -->
+  <path d="M118 76H98Q86 76 76 84L58 102H118Z" fill="#475569" />
+  <!-- Rear window -->
+  <path d="M202 102L172 80Q166 76 156 76H124V102Z" fill="#475569" />
+  <!-- Pillar & Door Separator -->
+  <line x1="121" y1="76" x2="121" y2="146" stroke="#64748b" stroke-width="1.2" stroke-opacity="0.6" />
+  <line x1="184" y1="102" x2="184" y2="146" stroke="#64748b" stroke-width="1.2" stroke-opacity="0.6" />
+
+  <!-- Side Mirror -->
+  <path d="M116 98L106 94Q102 96 104 100L116 102Z" fill="#cbd5e1" stroke="#64748b" stroke-width="1.2" />
+
+  <!-- Headlight (Front Left) & Taillight (Rear Left) -->
+  <rect x="5" y="116" width="10" height="6" rx="1.5" fill="#fef3c7" stroke="#cbd5e1" stroke-width="0.5" />
+  <rect x="281" y="118" width="7" height="8" rx="1.5" fill="#ef4444" />
+
+  <!-- Wheels (Left Front & Left Rear) -->
+  <g transform="translate(68, 148)">
+    <circle cx="0" cy="0" r="20" fill="#1e293b" />
+    <circle cx="0" cy="0" r="8" fill="#cbd5e1" />
+    <circle cx="0" cy="0" r="3" fill="#64748b" />
+  </g>
+  <g transform="translate(238, 148)">
+    <circle cx="0" cy="0" r="20" fill="#1e293b" />
+    <circle cx="0" cy="0" r="8" fill="#cbd5e1" />
+    <circle cx="0" cy="0" r="3" fill="#64748b" />
+  </g>
+
+  <!-- Door Handles -->
+  <rect x="100" y="108" width="12" height="3" rx="1" fill="#64748b" />
+  <rect x="160" y="108" width="12" height="3" rx="1" fill="#64748b" />
+
+  <!-- Badge Label -->
+  <rect x="12" y="12" width="156" height="24" rx="6" fill="#0f172a" fill-opacity="0.85" />
+  <text x="90" y="28" fill="#ffffff" font-size="11" font-family="system-ui, sans-serif" font-weight="700" text-anchor="middle">ANGLE 3 · HÔNG TRÁI</text>
+</svg>

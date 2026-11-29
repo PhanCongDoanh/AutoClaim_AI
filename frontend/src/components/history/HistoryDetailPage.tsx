@@ -32,7 +32,7 @@ export function HistoryDetailPage({ basePath }: { basePath: HistoryBasePath }) {
         <Button asChild variant="link" size="sm" className="h-auto px-0 text-muted-foreground">
           <Link to={backTo}>
             <ArrowLeft />
-            Quay lại Lịch sử kiểm định
+            Quay lại Lịch sử thuê xe
           </Link>
         </Button>
         <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -56,7 +56,7 @@ export function HistoryDetailPage({ basePath }: { basePath: HistoryBasePath }) {
           backTo={backTo}
           message={
             session
-              ? 'Đây không phải một lượt trả xe đã hoàn tất, nên không có trong lịch sử kiểm định.'
+              ? 'Đây không phải một lượt trả xe đã hoàn tất, nên không có trong lịch sử thuê xe.'
               : (results.error ?? 'Không tìm thấy lượt thuê này.')
           }
           onRetry={session ? undefined : results.refetch}
@@ -180,7 +180,7 @@ function NotFoundNotice({ backTo, message, onRetry }: NotFoundNoticeProps) {
         <Button asChild variant="secondary">
           <Link to={backTo}>
             <ArrowLeft />
-            Về Lịch sử kiểm định
+            Về Lịch sử thuê xe
           </Link>
         </Button>
       </div>

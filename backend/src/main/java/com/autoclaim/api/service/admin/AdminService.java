@@ -7,12 +7,15 @@ import com.autoclaim.api.dto.response.VehicleResponseDto;
 import com.autoclaim.api.entity.Role;
 import com.autoclaim.api.entity.User;
 import com.autoclaim.api.entity.Vehicle;
+import com.autoclaim.api.entity.VehicleReferenceImage;
+import com.autoclaim.api.entity.enums.AngleCode;
 import com.autoclaim.api.entity.enums.RoleName;
 import com.autoclaim.api.entity.enums.VehicleStatus;
 import com.autoclaim.api.exception.BadRequestException;
 import com.autoclaim.api.exception.ResourceNotFoundException;
 import com.autoclaim.api.repository.RoleRepository;
 import com.autoclaim.api.repository.UserRepository;
+import com.autoclaim.api.repository.VehicleReferenceImageRepository;
 import com.autoclaim.api.repository.VehicleRepository;
 import com.autoclaim.api.service.S3StorageService;
 import com.autoclaim.api.service.VehicleService;
@@ -23,7 +26,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -37,6 +43,7 @@ public class AdminService {
     private final RoleRepository roleRepository;
     private final VehicleRepository vehicleRepository;
     private final VehicleService vehicleService;
+    private final VehicleReferenceImageRepository vehicleReferenceImageRepository;
     private final PasswordEncoder passwordEncoder;
     private final S3StorageService s3StorageService;
 
@@ -60,6 +67,16 @@ public class AdminService {
             String licensePlate,
             Integer seats,
             MultipartFile avatar) {
+        return createVehicle(model, licensePlate, seats, avatar, null);
+    }
+
+    @Transactional
+    public VehicleResponseDto createVehicle(
+            String model,
+            String licensePlate,
+            Integer seats,
+            MultipartFile avatar,
+            Map<AngleCode, MultipartFile> referenceImages) {
 
         validateVehicleInputs(model, licensePlate);
         String trimmedPlate = licensePlate.trim();
@@ -80,7 +97,9 @@ public class AdminService {
                 .isDeleted(false)
                 .build();
 
-        return VehicleResponseDto.fromEntity(vehicleRepository.saveAndFlush(vehicle));
+        Vehicle saved = vehicleRepository.saveAndFlush(vehicle);
+        saveReferenceImages(saved, referenceImages, null);
+        return vehicleService.toVehicleResponseDto(saved);
     }
 
     @Transactional
@@ -90,6 +109,18 @@ public class AdminService {
             String licensePlate,
             Integer seats,
             MultipartFile avatar) {
+        return updateVehicle(vehicleId, model, licensePlate, seats, avatar, null, null);
+    }
+
+    @Transactional
+    public VehicleResponseDto updateVehicle(
+            UUID vehicleId,
+            String model,
+            String licensePlate,
+            Integer seats,
+            MultipartFile avatar,
+            Map<AngleCode, MultipartFile> referenceImages,
+            List<AngleCode> deletedAngles) {
 
         validateVehicleInputs(model, licensePlate);
         String trimmedPlate = licensePlate.trim();
@@ -114,7 +145,65 @@ public class AdminService {
             vehicle.setAvatarUrl(newAvatarUrl);
         }
 
-        return vehicleService.toVehicleResponseDto(vehicleRepository.saveAndFlush(vehicle));
+        Vehicle saved = vehicleRepository.saveAndFlush(vehicle);
+        saveReferenceImages(saved, referenceImages, deletedAngles);
+        return vehicleService.toVehicleResponseDto(saved);
+    }
+
+    @Transactional
+    public Map<String, String> updateVehicleReferences(
+            UUID vehicleId,
+            Map<AngleCode, MultipartFile> referenceImages,
+            List<AngleCode> deletedAngles) {
+        Vehicle vehicle = vehicleRepository.findByVehicleIdAndIsDeletedFalse(vehicleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vehicle", vehicleId));
+        saveReferenceImages(vehicle, referenceImages, deletedAngles);
+        return vehicleService.getReferenceImages(vehicleId);
+    }
+
+    private void saveReferenceImages(
+            Vehicle vehicle,
+            Map<AngleCode, MultipartFile> referenceImages,
+            List<AngleCode> deletedAngles) {
+
+        if (deletedAngles != null && !deletedAngles.isEmpty()) {
+            for (AngleCode angle : deletedAngles) {
+                vehicleReferenceImageRepository.findByVehicle_VehicleIdAndAngleCode(vehicle.getVehicleId(), angle)
+                        .ifPresent(ref -> {
+                            s3StorageService.deleteAfterCommit(ref.getImageUrl());
+                            vehicleReferenceImageRepository.delete(ref);
+                        });
+            }
+        }
+
+        if (referenceImages != null && !referenceImages.isEmpty()) {
+            List<String> uploadedUrls = new ArrayList<>();
+            String folder = "vehicles/references/" + vehicle.getVehicleId();
+            for (Map.Entry<AngleCode, MultipartFile> entry : referenceImages.entrySet()) {
+                AngleCode angle = entry.getKey();
+                MultipartFile file = entry.getValue();
+                if (file == null || file.isEmpty()) continue;
+
+                String url = s3StorageService.uploadFile(file, folder);
+                uploadedUrls.add(url);
+
+                Optional<VehicleReferenceImage> existing = vehicleReferenceImageRepository
+                        .findByVehicle_VehicleIdAndAngleCode(vehicle.getVehicleId(), angle);
+                if (existing.isPresent()) {
+                    VehicleReferenceImage ref = existing.get();
+                    s3StorageService.deleteAfterCommit(ref.getImageUrl());
+                    ref.setImageUrl(url);
+                    vehicleReferenceImageRepository.save(ref);
+                } else {
+                    vehicleReferenceImageRepository.save(VehicleReferenceImage.builder()
+                            .vehicle(vehicle)
+                            .angleCode(angle)
+                            .imageUrl(url)
+                            .build());
+                }
+            }
+            s3StorageService.deleteOnRollback(uploadedUrls);
+        }
     }
 
     @Transactional

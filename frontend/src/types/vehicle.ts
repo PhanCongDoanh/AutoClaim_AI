@@ -1,5 +1,5 @@
 import type { LocalDateTime, UUID } from './common'
-import type { VehicleStatus } from './enums'
+import type { AngleCode, VehicleStatus } from './enums'
 
 /** Mirrors `VehicleResponseDto`. Booking/renter fields are only set for rented vehicles. */
 export interface VehicleResponse {
@@ -45,6 +45,8 @@ export interface VehicleFormData {
   /** Defaults to 5 on the backend. */
   seats?: number
   avatar?: File | null
+  referenceImages?: Partial<Record<AngleCode, File | null>>
+  deletedAngles?: AngleCode[]
 }
 
 /** Max length of `maintenanceNotes` (backend rejects longer notes with 400). */

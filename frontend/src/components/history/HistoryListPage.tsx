@@ -80,7 +80,7 @@ export function HistoryListPage({ basePath, variant }: HistoryListPageProps) {
 
   return (
     <section className="space-y-7">
-      <PageHeader icon={HistoryIcon} title="Lịch sử kiểm định" description={DESCRIPTIONS[variant]} />
+      <PageHeader icon={HistoryIcon} title="Lịch sử thuê xe" description={DESCRIPTIONS[variant]} />
 
       {isAdmin && (
         <HistorySummaryCards
@@ -111,7 +111,7 @@ export function HistoryListPage({ basePath, variant }: HistoryListPageProps) {
             <span className="flex h-12 w-12 items-center justify-center rounded-full bg-red-50">
               <AlertCircle className="h-6 w-6 text-destructive" />
             </span>
-            <p className="text-sm text-slate-600">{history.error ?? 'Không tải được lịch sử kiểm định.'}</p>
+            <p className="text-sm text-slate-600">{history.error ?? 'Không tải được lịch sử thuê xe.'}</p>
             <Button variant="secondary" size="sm" onClick={history.refetch}>
               <RotateCw />
               Thử lại
@@ -191,7 +191,7 @@ function AdminFilters({ filters, onChange }: AdminFiltersProps) {
 
 function HistorySkeleton() {
   return (
-    <ul className="divide-y" aria-busy="true" aria-label="Đang tải lịch sử kiểm định">
+    <ul className="divide-y" aria-busy="true" aria-label="Đang tải lịch sử thuê xe">
       {Array.from({ length: 5 }, (_, index) => (
         <li key={index} className="flex items-center gap-4 px-5 py-4">
           <div className="h-12 w-[72px] animate-pulse rounded-lg bg-slate-100" />

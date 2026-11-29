@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, Check, CircleCheck, Loader2, Lock, LogIn, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { PAGE_PRIMARY_ACTION_CLASS, PageHeader } from '@/components/layout/PageHeader'
 import { StickyActionBar } from '@/components/layout/StickyActionBar'
@@ -17,6 +17,8 @@ import { useVehicles } from '@/hooks/useVehicles'
 import { cn } from '@/lib/utils'
 import { getErrorMessage } from '@/services/apiClient'
 import { inspectionService } from '@/services/inspectionService'
+import { vehicleService } from '@/services/vehicleService'
+import type { AngleCode } from '@/types'
 import { IdCardPhotosCard } from './check-in/IdCardPhotosCard'
 import { RenterInfoCard } from './check-in/RenterInfoCard'
 import {
@@ -48,6 +50,27 @@ export default function CheckIn() {
   const [showMissingIdCard, setShowMissingIdCard] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [referenceUrls, setReferenceUrls] = useState<Partial<Record<AngleCode, string>>>({})
+
+  useEffect(() => {
+    const vId = vehicle?.vehicleId
+    if (!vId) return
+
+    let isMounted = true
+    vehicleService
+      .getReferences(vId)
+      .then((refs) => {
+        if (isMounted) {
+          setReferenceUrls(refs as Partial<Record<AngleCode, string>>)
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to load vehicle reference images for check-in:', err)
+      })
+    return () => {
+      isMounted = false
+    }
+  }, [vehicle?.vehicleId])
 
   const { getSlot, capture, countReady, getOrderedFiles, invalidateSlots } = usePhotoCapture()
   const idCardReady = countReady(ID_CARD_PHOTO_KEYS)
@@ -145,6 +168,7 @@ export default function CheckIn() {
               }
               readyCount={vehicleReady}
               disabled={isSubmitting}
+              referenceUrls={referenceUrls}
               sessionType="CHECK_IN"
               note={
                 <div className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">

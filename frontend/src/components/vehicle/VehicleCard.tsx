@@ -40,6 +40,54 @@ export function VehicleCard({ vehicle, menu, actions, onSelect, selected = false
   const canSelect = isRented && Boolean(onSelect)
   const dueState = getDueState(vehicle.expectedReturnAt)
 
+  const renderedActions = actions !== undefined ? actions : (
+    <>
+      {status === 'AVAILABLE' && (
+        <Button asChild variant="soft" className={VEHICLE_CARD_ACTION_CLASS}>
+          {/* Selecting a car = navigating to the Check-in tab with its id; CheckIn reads `vehicleId`. */}
+          <Link to={`/staff/check-in?vehicleId=${vehicleId}`}>
+            <Camera />
+            Chọn xe · Check-in
+          </Link>
+        </Button>
+      )}
+      {status === 'RENTED' && vehicle.activeBookingId && (
+        onSelect ? (
+          <Button
+            variant="soft"
+            className={VEHICLE_CARD_ACTION_CLASS}
+            onClick={(event) => {
+              event.stopPropagation()
+              onSelect(vehicle)
+            }}
+          >
+            <LogOut />
+            Nhận lại xe · Check-out
+          </Button>
+        ) : (
+          <Button asChild variant="soft" className={VEHICLE_CARD_ACTION_CLASS}>
+            <Link to={`/staff/check-out?bookingId=${vehicle.activeBookingId}`}>
+              <LogOut />
+              Nhận lại xe · Check-out
+            </Link>
+          </Button>
+        )
+      )}
+      {status === 'MAINTENANCE' && (
+        <Button
+          asChild
+          variant="secondary"
+          className={cn(VEHICLE_CARD_ACTION_CLASS, 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50')}
+        >
+          <Link to={`/staff/maintenance/${vehicleId}`}>
+            <Wrench />
+            Xem bảo trì
+          </Link>
+        </Button>
+      )}
+    </>
+  )
+
   return (
     <div
       className={cn(
@@ -114,62 +162,18 @@ export function VehicleCard({ vehicle, menu, actions, onSelect, selected = false
         )}
 
         {/* Mockup 14: staff card only (admin cards pass their own `actions`). */}
-        {status === 'MAINTENANCE' && !actions && (
+        {status === 'MAINTENANCE' && actions === undefined && (
           <p className="flex items-start gap-2 border-t border-slate-100 pt-3 text-[13px] font-medium text-red-600">
             <TriangleAlert className="mt-px h-4 w-4 shrink-0" />
             <span className="line-clamp-2">{getMaintenanceSummary(vehicle)}</span>
           </p>
         )}
 
-        <div className="mt-auto">
-          {actions ?? (
-            <>
-              {status === 'AVAILABLE' && (
-                <Button asChild variant="soft" className={VEHICLE_CARD_ACTION_CLASS}>
-                  {/* Selecting a car = navigating to the Check-in tab with its id; CheckIn reads `vehicleId`. */}
-                  <Link to={`/staff/check-in?vehicleId=${vehicleId}`}>
-                    <Camera />
-                    Chọn xe · Check-in
-                  </Link>
-                </Button>
-              )}
-              {status === 'RENTED' && vehicle.activeBookingId && (
-                onSelect ? (
-                  <Button
-                    variant="soft"
-                    className={VEHICLE_CARD_ACTION_CLASS}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onSelect(vehicle)
-                    }}
-                  >
-                    <LogOut />
-                    Nhận lại xe · Check-out
-                  </Button>
-                ) : (
-                  <Button asChild variant="soft" className={VEHICLE_CARD_ACTION_CLASS}>
-                    <Link to={`/staff/check-out?bookingId=${vehicle.activeBookingId}`}>
-                      <LogOut />
-                      Nhận lại xe · Check-out
-                    </Link>
-                  </Button>
-                )
-              )}
-              {status === 'MAINTENANCE' && (
-                <Button
-                  asChild
-                  variant="secondary"
-                  className={cn(VEHICLE_CARD_ACTION_CLASS, 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50')}
-                >
-                  <Link to={`/staff/maintenance/${vehicleId}`}>
-                    <Wrench />
-                    Xem bảo trì
-                  </Link>
-                </Button>
-              )}
-            </>
-          )}
-        </div>
+        {renderedActions && (
+          <div className="mt-auto pt-1">
+            {renderedActions}
+          </div>
+        )}
       </div>
     </div>
   )
