@@ -19,6 +19,12 @@ export const vehicleService = {
     return data
   },
 
+  /** Admin-only maintenance details for a single vehicle currently in MAINTENANCE status. */
+  async getMaintenanceVehicle(vehicleId: UUID): Promise<VehicleResponse> {
+    const { data } = await axiosInstance.get<VehicleResponse>(`/vehicles/${vehicleId}/maintenance`)
+    return data
+  },
+
   async completeMaintenance(
     vehicleId: UUID,
     request?: CompleteMaintenanceRequest,

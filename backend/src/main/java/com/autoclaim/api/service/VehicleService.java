@@ -76,6 +76,46 @@ public class VehicleService {
                 .toList();
     }
 
+    public VehicleResponseDto getMaintenanceVehicle(UUID vehicleId) {
+        Vehicle vehicle = vehicleRepository.findByVehicleIdAndIsDeletedFalse(vehicleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vehicle", vehicleId));
+
+        if (vehicle.getStatus() != VehicleStatus.MAINTENANCE) {
+            throw new ConflictException("Xe %s không ở trạng thái Bảo trì (trạng thái hiện tại: %s)."
+                    .formatted(vehicle.getLicensePlate(),
+                            STATUS_LABELS.getOrDefault(vehicle.getStatus(), String.valueOf(vehicle.getStatus()))));
+        }
+
+        return toMaintenanceDtos(List.of(vehicle)).getFirst();
+    }
+
+    /**
+     * Maps a mixed-status list of vehicles, enriching RENTED with active booking details and
+     * MAINTENANCE with latest check-out damage summary / notes while preserving list order.
+     */
+    public List<VehicleResponseDto> toVehicleResponseDtos(List<Vehicle> vehicles) {
+        if (vehicles.isEmpty()) {
+            return List.of();
+        }
+
+        List<Vehicle> maintenanceVehicles = vehicles.stream()
+                .filter(v -> v.getStatus() == VehicleStatus.MAINTENANCE)
+                .toList();
+
+        Map<UUID, VehicleResponseDto> maintenanceById = new HashMap<>();
+        if (!maintenanceVehicles.isEmpty()) {
+            for (VehicleResponseDto dto : toMaintenanceDtos(maintenanceVehicles)) {
+                maintenanceById.put(dto.vehicleId(), dto);
+            }
+        }
+
+        return vehicles.stream()
+                .map(vehicle -> vehicle.getStatus() == VehicleStatus.MAINTENANCE
+                        ? maintenanceById.getOrDefault(vehicle.getVehicleId(), VehicleResponseDto.fromEntity(vehicle))
+                        : toVehicleResponseDto(vehicle))
+                .toList();
+    }
+
     /**
      * MAINTENANCE → AVAILABLE. Notes are stored on the latest COMPLETED booking (the rental that sent the vehicle to
      * maintenance); that booking's status is left unchanged. Without such a booking (seed data, status set by hand)

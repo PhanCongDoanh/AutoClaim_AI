@@ -2,7 +2,7 @@ import type { UUID, VehicleStatus } from '@/types'
 
 /** Router `location.state` accepted by the Staff Dashboard. */
 export interface DashboardLocationState {
-  /** Tab to open (e.g. "Quay lại tab Bảo trì" from the maintenance record). */
+  /** Tab to open when returning to the staff vehicle list. */
   tab?: VehicleStatus
   /** After a check-in: opens the "Đang thuê" tab with an inline notice. */
   checkedIn?: {
@@ -18,12 +18,5 @@ export interface DashboardLocationState {
     sessionId: UUID
     /** Set when leaving the report screen (mockup 13): toast "Đã xuất biên bản PDF" with "Tải lại PDF" (mockup 14). */
     reportFileName?: string
-  }
-  /** After "Đã sửa xong" on the maintenance record (mockup 17): opens "Sẵn sàng" with a toast. */
-  maintenanceCompleted?: {
-    model: string
-    licensePlate: string
-    /** `notesSaved` of the complete-maintenance response (false = notes dropped, no booking to store them on). */
-    notesSaved: boolean | null
   }
 }

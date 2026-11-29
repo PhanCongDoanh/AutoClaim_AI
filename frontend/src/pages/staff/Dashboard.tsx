@@ -26,7 +26,7 @@ const EMPTY_MESSAGES: Record<VehicleStatus, string> = {
 const PAGE_DESCRIPTIONS: Record<VehicleStatus, string> = {
   AVAILABLE: 'Chọn xe khách muốn thuê để bắt đầu Check-in.',
   RENTED: 'Chọn xe khách mang trả để Check-out và để AI so sánh hư hại.',
-  MAINTENANCE: 'Xe phát sinh hư hại sau khi trả. Bấm “Đã sửa xong” để đưa xe về Sẵn sàng.',
+  MAINTENANCE: 'Xe phát sinh hư hại sau khi trả. Đang chờ quản trị viên kiểm tra và xử lý bảo trì.',
 }
 
 const CHECKED_OUT_DESTINATION: Partial<Record<VehicleStatus, string>> = {
@@ -44,7 +44,6 @@ async function redownloadReport(sessionId: UUID, fileName: string) {
 
 function getInitialStatus(state: DashboardLocationState | null): VehicleStatus {
   if (state?.checkedOut) return state.checkedOut.vehicleStatus
-  if (state?.maintenanceCompleted) return 'AVAILABLE'
   if (state?.checkedIn) return 'RENTED'
   return state?.tab ?? 'AVAILABLE'
 }
@@ -56,7 +55,6 @@ export default function Dashboard() {
   const locationState = location.state as DashboardLocationState | null
   const checkedIn = locationState?.checkedIn
   const checkedOut = locationState?.checkedOut
-  const maintenanceCompleted = locationState?.maintenanceCompleted
   const [status, setStatus] = useState<VehicleStatus>(() => getInitialStatus(locationState))
   const [search, setSearch] = useState('')
   const [showNotice, setShowNotice] = useState(Boolean(checkedIn))
@@ -84,22 +82,6 @@ export default function Dashboard() {
     }
     navigate(location.pathname, { replace: true, state: null })
   }, [checkedOut, navigate, location.pathname])
-
-  // Mockup 17: toast once after "Đã sửa xong", then drop the state.
-  useEffect(() => {
-    if (!maintenanceCompleted) return
-    const { model, licensePlate, notesSaved } = maintenanceCompleted
-    const id = `maintenance-done-${licensePlate}`
-    if (notesSaved === false) {
-      toast.success('Đã đưa xe về Sẵn sàng (không có lượt thuê để lưu ghi chú)', {
-        id,
-        description: `${model} · ${licensePlate}`,
-      })
-    } else {
-      toast.success('Xe đã sẵn sàng cho thuê', { id, description: `${model} · ${licensePlate} đã về tab Sẵn sàng.` })
-    }
-    navigate(location.pathname, { replace: true, state: null })
-  }, [maintenanceCompleted, navigate, location.pathname])
 
   function handleTabChange(next: VehicleStatus) {
     setStatus(next)
