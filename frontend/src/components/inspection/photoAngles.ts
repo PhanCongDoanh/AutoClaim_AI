@@ -1,12 +1,12 @@
 import type { AngleCode } from '@/types'
-import angle1Demo from '@/assets/demo-angles/ANGLE_1.jpg'
-import angle2Demo from '@/assets/demo-angles/ANGLE_2.jpg'
-import angle3Demo from '@/assets/demo-angles/ANGLE_3.jpg'
-import angle4Demo from '@/assets/demo-angles/ANGLE_4.jpg'
-import angle5Demo from '@/assets/demo-angles/ANGLE_5.jpg'
-import angle6Demo from '@/assets/demo-angles/ANGLE_6.jpg'
-import angle7Demo from '@/assets/demo-angles/ANGLE_7.jpg'
-import angle8Demo from '@/assets/demo-angles/ANGLE_8.jpg'
+import angle1Demo from '@/assets/demo-angles/ANGLE_1.svg'
+import angle2Demo from '@/assets/demo-angles/ANGLE_2.svg'
+import angle3Demo from '@/assets/demo-angles/ANGLE_3.svg'
+import angle4Demo from '@/assets/demo-angles/ANGLE_4.svg'
+import angle5Demo from '@/assets/demo-angles/ANGLE_5.svg'
+import angle6Demo from '@/assets/demo-angles/ANGLE_6.svg'
+import angle7Demo from '@/assets/demo-angles/ANGLE_7.svg'
+import angle8Demo from '@/assets/demo-angles/ANGLE_8.svg'
 
 export const ID_CARD_PHOTO_KEYS = ['CCCD_FRONT', 'CCCD_BACK'] as const satisfies readonly AngleCode[]
 

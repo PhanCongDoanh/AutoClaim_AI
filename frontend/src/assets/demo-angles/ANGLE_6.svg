@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bg6" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
+    <linearGradient id="bodyGrad6" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0%" stop-color="#cbd5e1" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background & Ground -->
+  <rect width="320" height="200" fill="url(#bg6)" />
+  <rect y="152" width="320" height="48" fill="#cbd5e1" />
+  <g opacity="0.8">
+    <rect x="20" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="100" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="180" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="260" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+  </g>
+
+  <!-- Ground Shadow -->
+  <polygon points="270,165 150,170 40,154 190,150" fill="#94a3b8" opacity="0.4" />
+
+  <!-- Front Wheel in distance -->
+  <rect x="52" y="132" width="14" height="20" rx="4" fill="#1e293b" />
+
+  <!-- Cabin & Glass: Rear + Right Side in 3/4 -->
+  <path d="M248 96L228 68Q215 56 198 56H150L96 64L112 96Z" fill="#475569" stroke="#64748b" stroke-width="1.5" />
+  <!-- Rear Window -->
+  <polygon points="244,95 225,70 175,68 180,95" fill="#334155" />
+  <!-- Side Windows (Passenger side receding) -->
+  <polygon points="172,68 152,58 106,66 122,95 176,95" fill="#475569" />
+  <line x1="148" y1="64" x2="152" y2="95" stroke="#64748b" stroke-width="1.2" />
+
+  <!-- Car Body: Rear + Right Side Profile -->
+  <path d="M278 124Q278 104 258 98L182 96L112 96L56 100Q42 106 40 118L40 134Q48 144 64 146Q76 132 90 132Q105 132 115 146L178 146Q188 125 210 125Q232 125 244 146L266 144Q278 140 278 124Z" fill="url(#bodyGrad6)" stroke="#64748b" stroke-width="1.5" />
+
+  <!-- Right Taillight (Prominent) -->
+  <path d="M276 116L246 112L248 124L275 128Z" fill="#ef4444" stroke="#dc2626" stroke-width="1" />
+  <circle cx="264" cy="120" r="3" fill="#fca5a5" />
+
+  <!-- Rear Trunk Line & Plate -->
+  <path d="M272 128L234 132L234 142L268 140Z" fill="#94a3b8" opacity="0.3" />
+  <rect x="244" y="132" width="24" height="8" rx="1.5" fill="#ffffff" stroke="#94a3b8" stroke-width="0.8" />
+
+  <!-- Right Rear Wheel (Foreground, large) -->
+  <g transform="translate(212, 142)">
+    <circle cx="0" cy="0" r="21" fill="#1e293b" />
+    <circle cx="0" cy="0" r="9" fill="#cbd5e1" />
+    <circle cx="0" cy="0" r="3" fill="#64748b" />
+  </g>
+
+  <!-- Right Front Wheel (Background, smaller) -->
+  <g transform="translate(90, 142)">
+    <circle cx="0" cy="0" r="17" fill="#1e293b" />
+    <circle cx="0" cy="0" r="7" fill="#cbd5e1" />
+  </g>
+
+  <!-- Door Lines -->
+  <line x1="172" y1="96" x2="172" y2="146" stroke="#64748b" stroke-width="1.2" stroke-opacity="0.6" />
+  <line x1="124" y1="96" x2="126" y2="146" stroke="#64748b" stroke-width="1.2" stroke-opacity="0.6" />
+
+  <!-- Badge Label -->
+  <rect x="12" y="12" width="160" height="24" rx="6" fill="#0f172a" fill-opacity="0.85" />
+  <text x="92" y="28" fill="#ffffff" font-size="11" font-family="system-ui, sans-serif" font-weight="700" text-anchor="middle">ANGLE 6 · SAU PHẢI</text>
+</svg>

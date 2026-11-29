@@ -4,12 +4,14 @@ import com.autoclaim.api.dto.request.CreateStaffRequest;
 import com.autoclaim.api.dto.request.UpdateStaffRequest;
 import com.autoclaim.api.dto.response.StaffResponseDto;
 import com.autoclaim.api.dto.response.VehicleResponseDto;
+import com.autoclaim.api.entity.enums.AngleCode;
 import com.autoclaim.api.service.admin.AdminService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -26,7 +28,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -53,7 +57,7 @@ public class AdminController {
 
     @Operation(
             summary = "Create a new vehicle",
-            description = "Creates an AVAILABLE vehicle using multipart/form-data with model, licensePlate, seats (defaults to 5), and optional avatar image."
+            description = "Creates an AVAILABLE vehicle using multipart/form-data with model, licensePlate, seats (defaults to 5), optional avatar image, and optional exterior reference images (ANGLE_1 to ANGLE_8)."
     )
     @PostMapping(value = "/vehicles", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<VehicleResponseDto> createVehicle(
@@ -73,14 +77,16 @@ public class AdminController {
                             schema = @Schema(type = "string", format = "binary")
                     )
             )
-            @RequestPart(value = "avatar", required = false) MultipartFile avatar) {
+            @RequestPart(value = "avatar", required = false) MultipartFile avatar,
+            HttpServletRequest request) {
+        Map<AngleCode, MultipartFile> referenceImages = extractReferenceImages(request);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(adminService.createVehicle(model, licensePlate, seats, avatar));
+                .body(adminService.createVehicle(model, licensePlate, seats, avatar, referenceImages));
     }
 
     @Operation(
             summary = "Update an existing vehicle",
-            description = "Updates vehicle info (model, licensePlate, seats) and replaces its avatar if a new file is uploaded."
+            description = "Updates vehicle info (model, licensePlate, seats), replaces avatar, and updates reference images."
     )
     @PutMapping(value = "/vehicles/{id}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<VehicleResponseDto> updateVehicle(
@@ -102,8 +108,34 @@ public class AdminController {
                             schema = @Schema(type = "string", format = "binary")
                     )
             )
-            @RequestPart(value = "avatar", required = false) MultipartFile avatar) {
-        return ResponseEntity.ok(adminService.updateVehicle(id, model, licensePlate, seats, avatar));
+            @RequestPart(value = "avatar", required = false) MultipartFile avatar,
+            @RequestParam(value = "deletedAngles", required = false) List<AngleCode> deletedAngles,
+            HttpServletRequest request) {
+        Map<AngleCode, MultipartFile> referenceImages = extractReferenceImages(request);
+        return ResponseEntity.ok(adminService.updateVehicle(id, model, licensePlate, seats, avatar, referenceImages, deletedAngles));
+    }
+
+    @Operation(summary = "Update vehicle reference images", description = "Updates or removes 8 exterior reference images for a vehicle.")
+    @PutMapping(value = "/vehicles/{id}/references", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<Map<String, String>> updateVehicleReferences(
+            @PathVariable UUID id,
+            @RequestParam(value = "deletedAngles", required = false) List<AngleCode> deletedAngles,
+            HttpServletRequest request) {
+        Map<AngleCode, MultipartFile> referenceImages = extractReferenceImages(request);
+        return ResponseEntity.ok(adminService.updateVehicleReferences(id, referenceImages, deletedAngles));
+    }
+
+    private Map<AngleCode, MultipartFile> extractReferenceImages(HttpServletRequest request) {
+        Map<AngleCode, MultipartFile> map = new EnumMap<>(AngleCode.class);
+        if (request instanceof MultipartHttpServletRequest multipartRequest) {
+            for (AngleCode angle : AngleCode.values()) {
+                MultipartFile file = multipartRequest.getFile(angle.name());
+                if (file != null && !file.isEmpty()) {
+                    map.put(angle, file);
+                }
+            }
+        }
+        return map;
     }
 
     @Operation(summary = "Create a new staff user", description = "Creates a staff/admin user from fullName, email, phone, password (stored BCrypt-hashed) and roleName.")

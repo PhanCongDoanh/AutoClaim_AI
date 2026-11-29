@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
+    <linearGradient id="bodyGrad2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e2e8f0" />
+      <stop offset="100%" stop-color="#cbd5e1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background & Ground -->
+  <rect width="320" height="200" fill="url(#bg2)" />
+  <rect y="152" width="320" height="48" fill="#cbd5e1" />
+  <g opacity="0.8">
+    <rect x="20" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="100" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="180" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="260" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+  </g>
+
+  <!-- Ground Shadow -->
+  <polygon points="40,165 140,170 280,158 200,150" fill="#94a3b8" opacity="0.4" />
+
+  <!-- Right Front Wheel peeking -->
+  <rect x="52" y="132" width="12" height="22" rx="4" fill="#1e293b" />
+
+  <!-- Main Body: Front + Left Side in 3/4 perspective -->
+  <!-- Cabin & Glass -->
+  <path d="M100 62L160 56H210Q225 56 238 68L256 94L180 96L116 94Z" fill="#475569" stroke="#64748b" stroke-width="1.5" />
+  <!-- Windshield -->
+  <polygon points="104,64 158,58 178,95 118,94" fill="#334155" />
+  <!-- Side Windows -->
+  <polygon points="162,58 208,58 226,76 226,95 182,95" fill="#475569" />
+  <line x1="196" y1="58" x2="196" y2="95" stroke="#64748b" stroke-width="1.5" />
+
+  <!-- Car Body Profile -->
+  <path d="M42 128Q40 142 55 146L110 148Q125 125 145 125Q165 125 175 148L240 146Q250 132 265 132Q278 132 284 144L288 126Q288 106 270 98L242 96L180 96L102 96Q68 100 48 116Z" fill="url(#bodyGrad2)" stroke="#64748b" stroke-width="1.5" />
+
+  <!-- Left Side Mirror -->
+  <path d="M168 90L182 92V100L168 97Z" fill="#cbd5e1" stroke="#64748b" stroke-width="1.2" />
+
+  <!-- Front Fascia & Left Headlight -->
+  <path d="M46 118L76 112L80 126L48 130Z" fill="#fef3c7" stroke="#cbd5e1" stroke-width="1" />
+  <circle cx="62" cy="120" r="4" fill="#ffffff" opacity="0.8" />
+  <!-- Front Bumper & Grille (Perspective angle) -->
+  <path d="M42 128L75 134L74 144L46 142Z" fill="#334155" />
+
+  <!-- Wheels (Front-Left & Rear-Left) -->
+  <!-- Left Front Wheel (closer, prominent) -->
+  <g transform="translate(142, 142)">
+    <circle cx="0" cy="0" r="21" fill="#1e293b" />
+    <circle cx="0" cy="0" r="9" fill="#cbd5e1" />
+    <circle cx="0" cy="0" r="3" fill="#64748b" />
+  </g>
+  <!-- Left Rear Wheel -->
+  <g transform="translate(260, 142)">
+    <circle cx="0" cy="0" r="17" fill="#1e293b" />
+    <circle cx="0" cy="0" r="7" fill="#cbd5e1" />
+  </g>
+
+  <!-- Door Lines -->
+  <line x1="178" y1="96" x2="175" y2="148" stroke="#64748b" stroke-width="1.2" stroke-opacity="0.6" />
+  <line x1="228" y1="96" x2="228" y2="146" stroke="#64748b" stroke-width="1.2" stroke-opacity="0.6" />
+
+  <!-- Badge Label -->
+  <rect x="12" y="12" width="168" height="24" rx="6" fill="#0f172a" fill-opacity="0.85" />
+  <text x="96" y="28" fill="#ffffff" font-size="11" font-family="system-ui, sans-serif" font-weight="700" text-anchor="middle">ANGLE 2 · TRƯỚC TRÁI</text>
+</svg>

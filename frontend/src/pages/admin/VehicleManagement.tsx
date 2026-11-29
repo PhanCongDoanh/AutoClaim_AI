@@ -1,9 +1,7 @@
 import {
   AlertCircle,
-  Camera,
   Car,
   History,
-  LogOut,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -128,14 +126,14 @@ export default function VehicleManagement() {
     refetch()
   }
 
-  function handleDeleted(vehicle: VehicleResponse) {
+  function handleDeleted(deleted: VehicleResponse) {
+    toast.success('Đã xóa phương tiện', { description: `${deleted.model} · ${deleted.licensePlate}` })
     setDeleteTarget(null)
-    toast.success('Đã xóa xe', { description: `${vehicle.model} · ${vehicle.licensePlate}` })
     refetch()
   }
 
   function renderTab(tabStatus: VehicleStatus) {
-    if (isLoading) return <VehicleGridSkeleton />
+    if (isLoading) return <VehicleGridSkeleton hasAction={tabStatus === 'MAINTENANCE'} />
 
     if (error && vehicles.length === 0) {
       return (
@@ -175,7 +173,7 @@ export default function VehicleManagement() {
                 onDelete={() => setDeleteTarget(vehicle)}
               />
             }
-            actions={<AdminCardAction vehicle={vehicle} />}
+            actions={vehicle.status === 'MAINTENANCE' ? <AdminCardAction vehicle={vehicle} /> : null}
           />
         ))}
       </div>
@@ -187,7 +185,7 @@ export default function VehicleManagement() {
       <PageHeader
         icon={Car}
         title="Quản lý xe"
-        description="Quản lý danh mục xe, theo dõi tình trạng cho thuê và xử lý hồ sơ bảo trì."
+        description="Quản lý danh sách xe và theo dõi trạng thái phương tiện."
         actions={
           <>
             <div className="relative sm:w-[340px] xl:w-[370px]">
@@ -271,7 +269,7 @@ function VehicleActionsMenu({ vehicle, onEdit, onDelete }: VehicleActionsMenuPro
         </DropdownMenuItem>
         <DropdownMenuItem disabled>
           <History />
-          Lịch sử kiểm định
+          Lịch sử thuê xe
           <span className="ml-auto rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
             Sắp có
           </span>
@@ -302,18 +300,5 @@ function AdminCardAction({ vehicle }: { vehicle: VehicleResponse }) {
     )
   }
 
-  // Check-in/out runs on /staff routes, which ProtectedRoute limits to STAFF accounts.
-  // Kept full-colour (and hoverable for the tooltip) to match the design; clicks are still blocked by `disabled`.
-  const isAvailable = vehicle.status === 'AVAILABLE'
-  return (
-    <Button
-      variant="soft"
-      className={cn(VEHICLE_CARD_ACTION_CLASS, 'disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-100')}
-      disabled
-      title="Chỉ tài khoản Nhân viên thực hiện check-in / check-out"
-    >
-      {isAvailable ? <Camera /> : <LogOut />}
-      {isAvailable ? 'Chọn xe · Check-in' : 'Check-out'}
-    </Button>
-  )
+  return null
 }

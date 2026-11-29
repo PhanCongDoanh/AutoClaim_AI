@@ -100,8 +100,17 @@ def normalize_name(name: str) -> str:
 # ----------------------------------------------------------------------------
 # Căn chỉnh ảnh (SIFT + RANSAC Homography)
 # ----------------------------------------------------------------------------
-def align_before_to_after(before: np.ndarray, after: np.ndarray):
+def align_before_to_after(
+    before: np.ndarray,
+    after: np.ndarray,
+    mask_before: np.ndarray | None = None,
+    mask_after: np.ndarray | None = None,
+) -> tuple[np.ndarray | None, int]:
     """Trả về (H, n_inliers). H ánh xạ toạ độ BEFORE -> AFTER, None nếu thất bại."""
+    hb, wb = before.shape[:2]
+    ha, wa = after.shape[:2]
+    scale_expected = (float(wa) * ha) / max(float(wb) * hb, 1.0)
+
     g1 = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY)
     g2 = cv2.cvtColor(after, cv2.COLOR_BGR2GRAY)
     sift = cv2.SIFT_create(nfeatures=4000)
@@ -118,18 +127,51 @@ def align_before_to_after(before: np.ndarray, after: np.ndarray):
     if len(good) < MIN_INLIERS:
         return None, len(good)
 
-    src = np.float32([k1[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
-    dst = np.float32([k2[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
+    matches_to_use = good
+    # Nếu có mask xe, ưu tiên lọc các match nằm trên vùng thân vỏ xe để loại trừ nhiễu nền
+    if mask_before is not None and mask_after is not None:
+        kb_car = max(5, int(0.04 * max(hb, wb)) | 1)
+        ka_car = max(5, int(0.04 * max(ha, wa)) | 1)
+        mb_dil = cv2.dilate(mask_before, np.ones((kb_car, kb_car), np.uint8))
+        ma_dil = cv2.dilate(mask_after, np.ones((ka_car, ka_car), np.uint8))
+
+        car_matches = []
+        for m in good:
+            pt1 = k1[m.queryIdx].pt
+            pt2 = k2[m.trainIdx].pt
+            in_b = 0 <= int(pt1[1]) < hb and 0 <= int(pt1[0]) < wb and mb_dil[int(pt1[1]), int(pt1[0])] > 0
+            in_a = 0 <= int(pt2[1]) < ha and 0 <= int(pt2[0]) < wa and ma_dil[int(pt2[1]), int(pt2[0])] > 0
+            if in_b and in_a:
+                car_matches.append(m)
+
+        if len(car_matches) >= MIN_INLIERS:
+            matches_to_use = car_matches
+
+    src = np.float32([k1[m.queryIdx].pt for m in matches_to_use]).reshape(-1, 1, 2)
+    dst = np.float32([k2[m.trainIdx].pt for m in matches_to_use]).reshape(-1, 1, 2)
     cv2.setRNGSeed(42)
-    H, inl = cv2.findHomography(src, dst, cv2.RANSAC, 5.0)
+    ransac_reproj = max(3.0, min(8.0, 0.012 * max(ha, wa)))
+    H, inl = cv2.findHomography(src, dst, cv2.RANSAC, ransac_reproj)
     n_inl = int(inl.sum()) if inl is not None else 0
+
+    # Nếu dùng car_matches mà RANSAC inliers quá ít, fallback sang toàn bộ good matches
+    if (H is None or n_inl < MIN_INLIERS) and matches_to_use is not good and len(good) >= MIN_INLIERS:
+        src_all = np.float32([k1[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
+        dst_all = np.float32([k2[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
+        H, inl = cv2.findHomography(src_all, dst_all, cv2.RANSAC, ransac_reproj)
+        n_inl = int(inl.sum()) if inl is not None else 0
+
     if H is None or n_inl < MIN_INLIERS:
         return None, n_inl
 
-    # Loại homography "điên" (lật ảnh, co giãn quá mức) -> coi như thất bại
-    det = np.linalg.det(H[:2, :2])
-    if not (0.3 < det < 3.0):
+    # Loại homography "điên" (lật ảnh, co giãn quá mức) dựa trên determinant chuẩn hoá theo tỉ lệ diện tích
+    det = float(np.linalg.det(H[:2, :2]))
+    if det <= 0:
+        return None, n_inl  # Lật ảnh (det < 0)
+    norm_det = det / scale_expected
+    if not (0.30 <= norm_det <= 3.0):
         return None, n_inl
+
     return H, n_inl
 
 
@@ -645,6 +687,35 @@ def classify_actual_viewpoint_from_parts(
     if veh_area < max(800, int(0.012 * h * w)):
         return None, 0.0, "VEHICLE_NOT_DETECTED", None
 
+    # Lọc bỏ các blob ngoại lai ở rìa ảnh cách xa thân xe chính (xe đậu lân cận hoặc nhiễu viền)
+    m_body_major = m_fb | m_hood | m_fg | m_bb | m_trunk | m_bg
+    if int(m_body_major.sum()) >= 0.25 * veh_area:
+        by_s, bx_s = np.nonzero(m_body_major)
+        bx1, bx2 = int(bx_s.min()), int(bx_s.max())
+        filtered_wheels = []
+        for wd in wheel_dets:
+            wys, wxs = np.nonzero(wd.mask)
+            if len(wxs) == 0:
+                continue
+            wx1, wx2 = int(wxs.min()), int(wxs.max())
+            if len(wxs) < 0.03 * veh_area and (wx1 <= 2 or wx2 >= w - 3) and (wx2 < bx1 - 30 or wx1 > bx2 + 30):
+                m_wheel_all &= (~wd.mask)
+                m_vehicle &= (~wd.mask)
+            else:
+                filtered_wheels.append(wd)
+        wheel_dets = filtered_wheels
+
+        if int(m_door.sum()) < 0.04 * veh_area:
+            dys, dxs = np.nonzero(m_door)
+            if len(dxs) > 0:
+                dx1, dx2 = int(dxs.min()), int(dxs.max())
+                if (dx1 <= 2 or dx2 >= w - 3) and (dx2 < bx1 - 30 or dx1 > bx2 + 30):
+                    m_door = np.zeros((h, w), dtype=np.uint8)
+                    m_vehicle &= (~m_door)
+
+        vys, vxs = np.nonzero(m_vehicle)
+        veh_area = int(vxs.size)
+
     vx1, vx2 = int(vxs.min()), int(vxs.max())
     vy1, vy2 = int(vys.min()), int(vys.max())
     vw = max(vx2 - vx1, 1)
@@ -830,7 +901,7 @@ def classify_actual_viewpoint_from_parts(
     # 1. ANGLE_1 (Đầu xe - Trực diện trước)
     if f_rat >= 0.74 and r_rat < 0.05 and s_rat < 0.14 and d_veh < 0.04 and not shallow_side_cluster:
         front_struct_ok = (fb_a > 0 and (hood_a > 0 or fga > 0)) or (hood_a > 0 and fga > 0 and f_spi >= 0.50)
-        centered_ok = f_cxi is not None and 0.30 <= f_cxi <= 0.70 and f_spv >= 0.75 and f_spi >= 0.40
+        centered_ok = f_cxi is not None and 0.30 <= f_cxi <= 0.70 and (f_spv >= 0.60 or f_spi >= 0.48) and f_spi >= 0.35
         parallax_ok = True
         if fn_cxv is not None and fg_cxv is not None and fna >= 0.04 * veh_area and fga >= 0.03 * veh_area:
             parallax_ok = abs(fn_cxv - fg_cxv) < 0.11
@@ -841,7 +912,7 @@ def classify_actual_viewpoint_from_parts(
     # 2. ANGLE_5 (Đuôi xe - Trực diện sau)
     if r_rat >= 0.74 and f_rat < 0.05 and s_rat < 0.14 and d_veh < 0.04 and not shallow_side_cluster:
         rear_parts_n = sum(1 for a in (bb_a, trunk_a, bga) if a >= 0.02 * veh_area)
-        centered_ok = r_cxi is not None and 0.30 <= r_cxi <= 0.70 and r_spv >= 0.75 and r_spi >= 0.40
+        centered_ok = r_cxi is not None and 0.30 <= r_cxi <= 0.70 and (r_spv >= 0.60 or r_spi >= 0.48) and r_spi >= 0.35
         parallax_ok = True
         if rt_cxv is not None and bg_cxv is not None and rta >= 0.04 * veh_area and bga >= 0.03 * veh_area:
             parallax_ok = abs(bg_cxv - rt_cxv) < 0.11
@@ -967,52 +1038,12 @@ def compute_alignment_and_deviation(
     max_deviation: float = MAX_DEVIATION_PERCENT,
 ) -> dict:
     """Tính ma trận homography, kiểm tra tính hợp lệ hình học và đo độ lệch deviation_percent."""
-    H, inl = align_before_to_after(before, after)
-    if H is None or inl < MIN_INLIERS:
-        return {
-            "aligned": False,
-            "alignment_reliable": False,
-            "inliers": inl,
-            "deviation_percent": None,
-            "comparable_coverage_percent": None,
-            "max_deviation_percent": max_deviation,
-            "error_code": "ALIGNMENT_FAILED",
-            "message": "Không thể căn chỉnh ảnh với ảnh đối chiếu. Vui lòng căn đúng khung hình theo ảnh mẫu.",
-        }
-
-    det = float(np.linalg.det(H[:2, :2]))
-    if not (0.35 <= det <= 2.85):
-        return {
-            "aligned": True,
-            "alignment_reliable": False,
-            "inliers": inl,
-            "deviation_percent": None,
-            "comparable_coverage_percent": None,
-            "max_deviation_percent": max_deviation,
-            "error_code": "ALIGNMENT_UNRELIABLE",
-            "message": "Phối cảnh chụp bị méo mó cực đoan so với ảnh đối chiếu. Vui lòng chụp lại theo đúng cự ly.",
-        }
-
     hb, wb = before.shape[:2]
     ha, wa = after.shape[:2]
+    scale_expected = (float(wa) * ha) / max(float(wb) * hb, 1.0)
 
-    # Kiểm tra phép chiếu 4 góc ảnh
-    corners = np.float32([[0, 0], [wb, 0], [wb, hb], [0, hb]]).reshape(-1, 1, 2)
-    warped_corners = cv2.perspectiveTransform(corners, H)
-    if warped_corners is None or not cv2.isContourConvex(warped_corners.reshape(-1, 2).astype(np.int32)):
-        return {
-            "aligned": True,
-            "alignment_reliable": False,
-            "inliers": inl,
-            "deviation_percent": None,
-            "comparable_coverage_percent": None,
-            "max_deviation_percent": max_deviation,
-            "error_code": "ALIGNMENT_UNRELIABLE",
-            "message": "Khung hình bị biến dạng phối cảnh không hợp lệ.",
-        }
-
-    parts_b = analyzer._segment(analyzer.part_model, before, 0.25) if analyzer.part_model else []
-    parts_a = analyzer._segment(analyzer.part_model, after, 0.25) if analyzer.part_model else []
+    parts_b = analyzer._segment(analyzer.part_model, before, 0.20) if analyzer.part_model else []
+    parts_a = analyzer._segment(analyzer.part_model, after, 0.20) if analyzer.part_model else []
 
     # Khử nhận diện ảo/trùng lặp cho các bộ phận đơn lẻ (giữ lại detection có độ tin cậy cao nhất)
     # Tách biệt hình học xe với các vết xước/móp trên thân vỏ
@@ -1041,6 +1072,85 @@ def compute_alignment_and_deviation(
 
     mb = _build_vehicle_mask(parts_b, hb, wb)
     ma = _build_vehicle_mask(parts_a, ha, wa)
+
+    H, inl = align_before_to_after(before, after, mask_before=mb, mask_after=ma)
+    if H is None:
+        if inl < MIN_INLIERS:
+            return {
+                "aligned": False,
+                "alignment_reliable": False,
+                "inliers": inl,
+                "deviation_percent": None,
+                "comparable_coverage_percent": None,
+                "max_deviation_percent": max_deviation,
+                "error_code": "ALIGNMENT_FAILED",
+                "message": "Không thể căn chỉnh ảnh với ảnh đối chiếu. Vui lòng căn đúng khung hình theo ảnh mẫu.",
+            }
+        else:
+            return {
+                "aligned": True,
+                "alignment_reliable": False,
+                "inliers": inl,
+                "deviation_percent": None,
+                "comparable_coverage_percent": None,
+                "max_deviation_percent": max_deviation,
+                "error_code": "ALIGNMENT_UNRELIABLE",
+                "message": "Phối cảnh chụp bị biến dạng cực đoan hoặc lật ảnh so với ảnh đối chiếu. Vui lòng chụp lại theo đúng cự ly.",
+            }
+
+    det = float(np.linalg.det(H[:2, :2]))
+    if det <= 0:
+        return {
+            "aligned": True,
+            "alignment_reliable": False,
+            "inliers": inl,
+            "deviation_percent": None,
+            "comparable_coverage_percent": None,
+            "max_deviation_percent": max_deviation,
+            "error_code": "ALIGNMENT_UNRELIABLE",
+            "message": "Ảnh bị lật ngang hoặc biến dạng phối cảnh cực đoan.",
+        }
+
+    norm_det = det / scale_expected
+    if not (0.35 <= norm_det <= 2.85):
+        return {
+            "aligned": True,
+            "alignment_reliable": False,
+            "inliers": inl,
+            "deviation_percent": None,
+            "comparable_coverage_percent": None,
+            "max_deviation_percent": max_deviation,
+            "error_code": "ALIGNMENT_UNRELIABLE",
+            "message": "Phối cảnh chụp bị méo mó cực đoan so với ảnh đối chiếu. Vui lòng chụp lại theo đúng cự ly.",
+        }
+
+    # Kiểm tra phép chiếu 4 góc ảnh
+    corners = np.float32([[0, 0], [wb, 0], [wb, hb], [0, hb]]).reshape(-1, 1, 2)
+    warped_corners = cv2.perspectiveTransform(corners, H)
+    if warped_corners is None or not cv2.isContourConvex(warped_corners.reshape(-1, 2).astype(np.int32)):
+        return {
+            "aligned": True,
+            "alignment_reliable": False,
+            "inliers": inl,
+            "deviation_percent": None,
+            "comparable_coverage_percent": None,
+            "max_deviation_percent": max_deviation,
+            "error_code": "ALIGNMENT_UNRELIABLE",
+            "message": "Khung hình bị biến dạng phối cảnh không hợp lệ.",
+        }
+
+    c_area = float(cv2.contourArea(warped_corners))
+    if c_area < 0.20 * ha * wa or c_area > 5.0 * ha * wa:
+        return {
+            "aligned": True,
+            "alignment_reliable": False,
+            "inliers": inl,
+            "deviation_percent": None,
+            "comparable_coverage_percent": None,
+            "max_deviation_percent": max_deviation,
+            "error_code": "ALIGNMENT_UNRELIABLE",
+            "message": "Tỉ lệ co giãn khung hình nằm ngoài giới hạn cho phép.",
+        }
 
     warped_b = cv2.warpPerspective(mb, H, (wa, ha), flags=cv2.INTER_NEAREST)
     inter = int(np.logical_and(ma, warped_b).sum())
@@ -1284,7 +1394,7 @@ def validate_slot_pipeline(
             "comparable_coverage_percent": alignment.get("comparable_coverage_percent"),
             "max_deviation_percent": MAX_DEVIATION_PERCENT,
             "error_code": alignment["error_code"],
-            "message": "Ảnh chụp chưa khớp với ảnh lúc giao xe. Vui lòng căn chỉnh và chụp lại.",
+            "message": alignment.get("message") or "Ảnh chụp chưa khớp với ảnh lúc giao xe. Vui lòng căn chỉnh và chụp lại.",
         }
 
     # Tất cả các điều kiện đều thỏa mãn cho Check-out

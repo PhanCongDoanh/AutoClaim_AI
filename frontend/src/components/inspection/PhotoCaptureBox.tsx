@@ -88,15 +88,15 @@ export function PhotoCaptureBox({
           alt={label}
           className={cn('h-full w-full object-cover', variant === 'document' && 'rounded-lg')}
         />
-      ) : isCheckIn && demoImageUrl && variant === 'angle' ? (
+      ) : isCheckIn && (referenceUrl || demoImageUrl) && variant === 'angle' ? (
         <div className="relative h-full w-full">
           <img
-            src={demoImageUrl}
-            alt={`Ảnh mẫu hướng dẫn: ${label}`}
+            src={referenceUrl || demoImageUrl}
+            alt={`Góc chụp hướng dẫn: ${label}`}
             className="h-full w-full object-cover opacity-85 transition-opacity group-hover:opacity-95"
           />
           <span className="absolute right-2 top-2 rounded bg-slate-900/80 px-2 py-0.5 text-[10px] font-semibold text-white shadow backdrop-blur-sm">
-            Ảnh mẫu hướng dẫn
+            Góc chụp hướng dẫn
           </span>
           <div className="absolute inset-0 flex items-center justify-center bg-black/20 transition-colors group-hover:bg-black/10">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-md backdrop-blur-sm group-hover:scale-105 transition-transform">
@@ -135,22 +135,27 @@ export function PhotoCaptureBox({
         </span>
       )}
 
-      {/* Check-out thumbnail: Confirmed Check-in reference image with click-to-enlarge */}
-      {!isCheckIn && variant === 'angle' && referenceUrl && (
+      {/* Reference thumbnail: Confirmed Check-in reference image or vehicle standard reference */}
+      {variant === 'angle' && referenceUrl && (!isCheckIn || photo) && (
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation()
             setIsEnlarged(true)
           }}
-          title="Bấm để xem ảnh phóng to lúc giao xe"
-          aria-label={`Xem ảnh lúc giao xe: ${label}`}
+          title={isCheckIn ? 'Bấm để xem góc chụp hướng dẫn' : 'Bấm để xem ảnh phóng to lúc giao xe'}
+          aria-label={isCheckIn ? `Xem góc chụp hướng dẫn: ${label}` : `Xem ảnh lúc giao xe: ${label}`}
           className="group/thumb absolute bottom-2 right-2 w-1/4 min-w-16 overflow-hidden rounded-md border-2 border-white bg-slate-900 shadow-md transition-transform hover:scale-105 cursor-pointer"
         >
-          <img src={referenceUrl} alt={`Ảnh lúc giao xe: ${label}`} className="aspect-[4/3] w-full object-cover" loading="lazy" />
+          <img
+            src={referenceUrl}
+            alt={isCheckIn ? `Góc chụp hướng dẫn: ${label}` : `Ảnh lúc giao xe: ${label}`}
+            className="aspect-[4/3] w-full object-cover"
+            loading="lazy"
+          />
           <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-center text-[9px] font-medium text-white flex items-center justify-center gap-0.5">
             <Eye className="h-2.5 w-2.5" />
-            Ảnh giao xe
+            {isCheckIn ? 'Hướng dẫn' : 'Ảnh giao xe'}
           </span>
         </button>
       )}
@@ -300,7 +305,9 @@ export function PhotoCaptureBox({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b px-4 py-3 bg-slate-900 text-white">
-              <h3 className="font-semibold text-sm">Ảnh đối chứng lúc giao xe: {label}</h3>
+              <h3 className="font-semibold text-sm">
+                {isCheckIn ? `Góc chụp hướng dẫn: ${label}` : `Ảnh đối chứng lúc giao xe: ${label}`}
+              </h3>
               <button
                 type="button"
                 onClick={() => setIsEnlarged(false)}

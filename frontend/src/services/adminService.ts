@@ -18,13 +18,28 @@ import { axiosInstance } from '@/utils/axiosInstance'
 /** Axios swaps this for `multipart/form-data; boundary=...` when the body is `FormData`. */
 const MULTIPART_CONFIG = { headers: { 'Content-Type': 'multipart/form-data' } }
 
-/** Spring binds these as `@RequestParam model/licensePlate/seats` + `@RequestPart("avatar")`. */
-function toVehicleFormData({ model, licensePlate, seats, avatar }: VehicleFormData): FormData {
+/** Spring binds these as `@RequestParam model/licensePlate/seats` + `@RequestPart("avatar")` + angle files. */
+function toVehicleFormData({
+  model,
+  licensePlate,
+  seats,
+  avatar,
+  referenceImages,
+  deletedAngles,
+}: VehicleFormData): FormData {
   const formData = new FormData()
   formData.append('model', model)
   formData.append('licensePlate', licensePlate)
   if (seats !== undefined) formData.append('seats', String(seats))
   if (avatar) formData.append('avatar', avatar, avatar.name)
+  if (referenceImages) {
+    for (const [angle, file] of Object.entries(referenceImages)) {
+      if (file) formData.append(angle, file, file.name)
+    }
+  }
+  if (deletedAngles && deletedAngles.length > 0) {
+    deletedAngles.forEach((angle) => formData.append('deletedAngles', angle))
+  }
   return formData
 }
 

@@ -49,6 +49,48 @@ export function VehicleCard({
   const canSelect = isRented && Boolean(onSelect)
   const dueState = getDueState(vehicle.expectedReturnAt)
 
+  const renderedActions = actions !== undefined ? actions : (
+    <>
+      {status === 'AVAILABLE' && (
+        <Button asChild variant="soft" className={VEHICLE_CARD_ACTION_CLASS}>
+          {/* Selecting a car = navigating to the Check-in tab with its id; CheckIn reads `vehicleId`. */}
+          <Link to={`/staff/check-in?vehicleId=${vehicleId}`}>
+            <Camera />
+            Chọn xe · Check-in
+          </Link>
+        </Button>
+      )}
+      {status === 'RENTED' && vehicle.activeBookingId && (
+        onSelect ? (
+          <Button
+            variant="soft"
+            className={VEHICLE_CARD_ACTION_CLASS}
+            onClick={(event) => {
+              event.stopPropagation()
+              onSelect(vehicle)
+            }}
+          >
+            <LogOut />
+            Nhận lại xe · Check-out
+          </Button>
+        ) : (
+          <Button asChild variant="soft" className={VEHICLE_CARD_ACTION_CLASS}>
+            <Link to={`/staff/check-out?bookingId=${vehicle.activeBookingId}`}>
+              <LogOut />
+              Nhận lại xe · Check-out
+            </Link>
+          </Button>
+        )
+      )}
+      {status === 'MAINTENANCE' && (
+        <div className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 text-[13px] font-medium text-amber-800">
+          <Wrench className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+          <span className="truncate">Đang bảo trì · Chờ quản trị viên xử lý</span>
+        </div>
+      )}
+    </>
+  )
+
   return (
     <div
       className={cn(
@@ -129,49 +171,11 @@ export function VehicleCard({
           </p>
         )}
 
-        <div className="mt-auto">
-          {actions ?? (
-            <>
-              {status === 'AVAILABLE' && (
-                <Button asChild variant="soft" className={VEHICLE_CARD_ACTION_CLASS}>
-                  {/* Selecting a car = navigating to the Check-in tab with its id; CheckIn reads `vehicleId`. */}
-                  <Link to={`/staff/check-in?vehicleId=${vehicleId}`}>
-                    <Camera />
-                    Chọn xe · Check-in
-                  </Link>
-                </Button>
-              )}
-              {status === 'RENTED' && vehicle.activeBookingId && (
-                onSelect ? (
-                  <Button
-                    variant="soft"
-                    className={VEHICLE_CARD_ACTION_CLASS}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onSelect(vehicle)
-                    }}
-                  >
-                    <LogOut />
-                    Nhận lại xe · Check-out
-                  </Button>
-                ) : (
-                  <Button asChild variant="soft" className={VEHICLE_CARD_ACTION_CLASS}>
-                    <Link to={`/staff/check-out?bookingId=${vehicle.activeBookingId}`}>
-                      <LogOut />
-                      Nhận lại xe · Check-out
-                    </Link>
-                  </Button>
-                )
-              )}
-              {status === 'MAINTENANCE' && (
-                <div className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 text-[13px] font-medium text-amber-800">
-                  <Wrench className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-                  <span className="truncate">Đang bảo trì · Chờ quản trị viên xử lý</span>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+        {renderedActions && (
+          <div className="mt-auto pt-1">
+            {renderedActions}
+          </div>
+        )}
       </div>
     </div>
   )

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bg5" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
+    <linearGradient id="bodyGrad5" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e2e8f0" />
+      <stop offset="100%" stop-color="#cbd5e1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background & Ground -->
+  <rect width="320" height="200" fill="url(#bg5)" />
+  <rect y="152" width="320" height="48" fill="#cbd5e1" />
+  <g opacity="0.8">
+    <rect x="20" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="100" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="180" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+    <rect x="260" y="174" width="45" height="3" rx="1.5" fill="#f8fafc" />
+  </g>
+
+  <!-- Ground Shadow -->
+  <ellipse cx="160" cy="156" rx="88" ry="10" fill="#94a3b8" opacity="0.5" />
+
+  <!-- Wheels (Rear Tires peeking out) -->
+  <rect x="74" y="128" width="16" height="26" rx="5" fill="#1e293b" />
+  <rect x="230" y="128" width="16" height="26" rx="5" fill="#1e293b" />
+
+  <!-- Side Mirrors in Distance -->
+  <path d="M64 92L78 95V105L64 101Z" fill="#cbd5e1" stroke="#64748b" stroke-width="1.2" />
+  <path d="M256 92L242 95V105L256 101Z" fill="#cbd5e1" stroke="#64748b" stroke-width="1.2" />
+
+  <!-- Roof & Rear Window -->
+  <path d="M108 52H212Q226 52 232 76L242 104H78L88 76Q94 52 108 52Z" fill="#475569" stroke="#64748b" stroke-width="1.5" />
+  <path d="M112 56H208L232 100H88Z" fill="#334155" />
+  <!-- Rear Window High-mount Brake Light -->
+  <rect x="146" y="58" width="28" height="3" rx="1" fill="#ef4444" />
+  <!-- Rear Window Defroster Lines -->
+  <line x1="110" y1="72" x2="210" y2="72" stroke="#64748b" stroke-width="0.8" opacity="0.4" />
+  <line x1="98" y1="84" x2="222" y2="84" stroke="#64748b" stroke-width="0.8" opacity="0.4" />
+
+  <!-- Trunk & Main Rear Body -->
+  <path d="M76 102Q72 125 76 142Q80 152 105 152H215Q240 152 244 142Q248 125 244 102Q220 98 160 98Q100 98 76 102Z" fill="url(#bodyGrad5)" stroke="#64748b" stroke-width="1.5" />
+
+  <!-- Taillights (Vibrant Red on Left & Right) -->
+  <path d="M80 108L118 112L114 126L82 124Z" fill="#ef4444" stroke="#dc2626" stroke-width="1" />
+  <circle cx="92" cy="117" r="4" fill="#fca5a5" />
+  <path d="M240 108L202 112L206 126L238 124Z" fill="#ef4444" stroke="#dc2626" stroke-width="1" />
+  <circle cx="228" cy="117" r="4" fill="#fca5a5" />
+
+  <!-- Trunk Crease & Handle -->
+  <path d="M124 112H196" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round" />
+  <rect x="150" y="116" width="20" height="3" rx="1.5" fill="#64748b" />
+
+  <!-- Rear License Plate & Recess -->
+  <rect x="128" y="124" width="64" height="18" rx="2" fill="#94a3b8" opacity="0.25" />
+  <rect x="136" y="126" width="48" height="13" rx="2" fill="#ffffff" stroke="#94a3b8" stroke-width="1" />
+  <rect x="144" y="130" width="32" height="5" rx="1" fill="#0f172a" opacity="0.8" />
+
+  <!-- Bumper Lower Reflectors & Exhaust -->
+  <rect x="88" y="144" width="18" height="4" rx="1" fill="#ef4444" />
+  <rect x="214" y="144" width="18" height="4" rx="1" fill="#ef4444" />
+  <circle cx="236" cy="148" r="3.5" fill="#1e293b" stroke="#64748b" stroke-width="1" />
+
+  <!-- Badge Label -->
+  <rect x="12" y="12" width="134" height="24" rx="6" fill="#0f172a" fill-opacity="0.85" />
+  <text x="79" y="28" fill="#ffffff" font-size="11" font-family="system-ui, sans-serif" font-weight="700" text-anchor="middle">ANGLE 5 · ĐUÔI XE</text>
+</svg>

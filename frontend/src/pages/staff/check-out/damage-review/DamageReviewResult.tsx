@@ -146,37 +146,46 @@ export function DamageReviewResult({ session, onSessionChange, onRefresh }: Dama
       </div>
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(280px,360px)_1fr]">
-        <div className="space-y-3">
-          <ol className="space-y-3" aria-label="Danh sách hư hại mới">
-            {activeDamages.map((entry, index) => (
-              <DamageCard
-                key={entry.damage.detectionId}
-                entry={entry}
-                number={index + 1}
-                selected={entry.damage.detectionId === selectedDamageId}
-                disabled={isCompleting}
-                onSelect={() => selectDamage(entry)}
-                onOverride={() => setOverrideTarget(entry)}
-              />
-            ))}
-          </ol>
-          {overriddenDamages.length > 0 && <OverriddenList entries={overriddenDamages} />}
+        <div className="space-y-3 lg:sticky lg:top-24">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Danh sách hư hại có thể cuộn"
+            className="max-h-[580px] lg:max-h-[calc(100vh-220px)] overflow-y-auto pr-1.5 space-y-3 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-500 rounded-lg"
+          >
+            <ol className="space-y-3" aria-label="Danh sách hư hại mới">
+              {activeDamages.map((entry, index) => (
+                <DamageCard
+                  key={entry.damage.detectionId}
+                  entry={entry}
+                  number={index + 1}
+                  selected={entry.damage.detectionId === selectedDamageId}
+                  disabled={isCompleting}
+                  onSelect={() => selectDamage(entry)}
+                  onOverride={() => setOverrideTarget(entry)}
+                />
+              ))}
+            </ol>
+            {overriddenDamages.length > 0 && <OverriddenList entries={overriddenDamages} />}
+          </div>
         </div>
 
         {currentImage && (
-          <DamageViewer
-            session={session}
-            image={currentImage}
-            damageNumbers={damageNumbers}
-            selectedDamageId={selectedDamageId}
-            mode={mode}
-            onModeChange={setMode}
-            onSelectAngle={selectAngle}
-            onSelectDamage={(detectionId) => {
-              const entry = activeDamages.find((item) => item.damage.detectionId === detectionId)
-              if (entry) selectDamage(entry)
-            }}
-          />
+          <div className="min-w-0">
+            <DamageViewer
+              session={session}
+              image={currentImage}
+              damageNumbers={damageNumbers}
+              selectedDamageId={selectedDamageId}
+              mode={mode}
+              onModeChange={setMode}
+              onSelectAngle={selectAngle}
+              onSelectDamage={(detectionId) => {
+                const entry = activeDamages.find((item) => item.damage.detectionId === detectionId)
+                if (entry) selectDamage(entry)
+              }}
+            />
+          </div>
         )}
       </div>
 
