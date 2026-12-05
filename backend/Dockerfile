@@ -5,15 +5,16 @@ FROM public.ecr.aws/docker/library/eclipse-temurin:27-jdk-alpine AS builder
 
 WORKDIR /app
 
-# Copy Maven wrapper and pom.xml first to leverage Docker layer caching
-COPY backend/.mvn/ .mvn/
-COPY backend/mvnw backend/pom.xml ./
-RUN chmod +x mvnw && sed -i 's/\r$//' mvnw
-RUN ./mvnw dependency:go-offline -B
+# Cài đặt trực tiếp Maven trên Alpine (không phụ thuộc file mvnw)
+RUN apk add --no-cache maven
 
-# Copy project source and build JAR (skipping tests)
-COPY backend/src ./src
-RUN ./mvnw clean package -DskipTests -B
+# Copy pom.xml trước để tận dụng Docker cache
+COPY pom.xml ./
+RUN mvn dependency:go-offline -B
+
+# Copy source code và đóng gói file JAR
+COPY src ./src
+RUN mvn clean package -DskipTests -B
 
 # ==========================================
 # Stage 2: Run the JAR on lightweight JDK 27 Alpine
