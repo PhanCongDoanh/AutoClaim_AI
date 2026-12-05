@@ -143,49 +143,68 @@ export function CheckOutCaptureStep({ bookingId }: { bookingId: UUID }) {
         stepsLabel="Các bước check-out"
       />
 
-      <VehicleAnglesStep
-        title="Ảnh trả xe"
-        getSlot={getSlot}
-        onCapture={(key, file) =>
-          capture(key, file, {
-            bookingId,
-            vehicleId: vehicle.vehicleId,
-            sessionType: 'CHECK_OUT',
-          })
-        }
-        readyCount={readyCount}
-        disabled={isSubmitting}
-        referenceUrls={referenceUrls}
-        sessionType="CHECK_OUT"
-        note={
-          <div className="flex items-start gap-3 rounded-xl border border-blue-200/80 bg-[#eef4ff] px-4 py-3 text-[14px] text-slate-700">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
-            <p>
-              Khi bấm <strong className="text-slate-900">Gửi AI kiểm tra hư hại</strong>, hệ thống sẽ đối chiếu
-              8 ảnh nhận lại xe với 8 ảnh đã lưu khi giao xe để phát hiện hư hỏng mới.
+      {isSubmitting ? (
+        <Card className="mx-auto max-w-2xl overflow-hidden p-8 text-center space-y-6">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-600 text-white shadow-md animate-pulse">
+            <Sparkles className="h-7 w-7" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-lg font-semibold text-foreground">Đang tải lên và chuẩn bị phân tích AI…</h2>
+            <p className="text-sm text-muted-foreground">
+              Hệ thống đang tải lên 8 ảnh trả xe, kiểm tra căn chỉnh góc chụp và khởi tạo phiên phân tích hư hại.
             </p>
           </div>
-        }
-        aside={
-          <Card className="space-y-2 p-5">
-            <h2 className="text-sm font-semibold text-foreground">Ảnh gốc lúc check-in</h2>
-            <p className="text-sm text-muted-foreground">{formatDateTime(vehicle.checkInAt)}</p>
-            {checkIn.isLoading ? (
-              <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Đang tải ảnh gốc…
+          <div className="mx-auto flex items-center justify-center gap-2 text-xs font-medium text-brand-600">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Đang xử lý song song các góc ảnh…</span>
+          </div>
+        </Card>
+      ) : (
+        <VehicleAnglesStep
+          title="Ảnh trả xe"
+          getSlot={getSlot}
+          onCapture={(key, file) =>
+            capture(key, file, {
+              bookingId,
+              vehicleId: vehicle.vehicleId,
+              sessionType: 'CHECK_OUT',
+              licensePlate: vehicle.licensePlate,
+            })
+          }
+          readyCount={readyCount}
+          disabled={isSubmitting}
+          referenceUrls={referenceUrls}
+          sessionType="CHECK_OUT"
+          note={
+            <div className="flex items-start gap-3 rounded-xl border border-blue-200/80 bg-[#eef4ff] px-4 py-3 text-[14px] text-slate-700">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
+              <p>
+                Khi bấm <strong className="text-slate-900">Gửi AI kiểm tra hư hại</strong>, hệ thống sẽ đối chiếu
+                8 ảnh nhận lại xe với 8 ảnh đã lưu khi giao xe để phát hiện hư hỏng mới.
               </p>
-            ) : checkIn.error ? (
-              <p className="text-xs text-destructive">Không tải được ảnh gốc: {checkIn.error}</p>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-md bg-secondary px-2 py-0.5 text-xs text-muted-foreground">
-                <Images className="h-3.5 w-3.5" />
-                {checkInPhotoCount} ảnh
-              </span>
-            )}
-          </Card>
-        }
-      />
+            </div>
+          }
+          aside={
+            <Card className="space-y-2 p-5">
+              <h2 className="text-sm font-semibold text-foreground">Ảnh gốc lúc check-in</h2>
+              <p className="text-sm text-muted-foreground">{formatDateTime(vehicle.checkInAt)}</p>
+              {checkIn.isLoading ? (
+                <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Đang tải ảnh gốc…
+                </p>
+              ) : checkIn.error ? (
+                <p className="text-xs text-destructive">Không tải được ảnh gốc: {checkIn.error}</p>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-secondary px-2 py-0.5 text-xs text-muted-foreground">
+                  <Images className="h-3.5 w-3.5" />
+                  {checkInPhotoCount} ảnh
+                </span>
+              )}
+            </Card>
+          }
+        />
+      )}
 
       {submitError && (
         <div

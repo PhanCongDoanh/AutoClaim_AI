@@ -51,3 +51,36 @@ export function getDueState(expectedReturnAt: LocalDateTime | null | undefined, 
   if (remaining < 0) return 'overdue'
   return remaining <= DUE_SOON_MS ? 'soon' : 'normal'
 }
+
+export interface OverdueDuration {
+  isOverdue: boolean
+  days: number
+  hours: number
+  label: string
+}
+
+/** Detailed overdue time in days and hours (e.g. "2 ngày 4 giờ" or "5 giờ"). */
+export function getOverdueDuration(
+  expectedReturnAt: LocalDateTime | null | undefined,
+  now = new Date(),
+): OverdueDuration {
+  const due = parseLocalDateTime(expectedReturnAt)
+  if (!due) return { isOverdue: false, days: 0, hours: 0, label: '' }
+  const diffMs = now.getTime() - due.getTime()
+  if (diffMs <= 0) return { isOverdue: false, days: 0, hours: 0, label: '' }
+
+  const totalHours = Math.floor(diffMs / (1000 * 60 * 60))
+  const days = Math.floor(totalHours / 24)
+  const hours = totalHours % 24
+
+  let label = ''
+  if (days > 0 && hours > 0) {
+    label = `${days} ngày ${hours} giờ`
+  } else if (days > 0) {
+    label = `${days} ngày`
+  } else {
+    label = `${Math.max(1, hours)} giờ`
+  }
+
+  return { isOverdue: true, days, hours, label }
+}

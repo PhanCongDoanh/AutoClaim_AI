@@ -151,10 +151,28 @@ export default function CheckIn() {
 
           {step === 1 ? (
             <div className="grid gap-5 lg:grid-cols-[1.3fr_1fr]">
-              <RenterInfoCard values={values} errors={errors} onChange={updateField} />
+              <RenterInfoCard
+                values={values}
+                errors={errors}
+                onChange={updateField}
+                onCccdFrontCaptured={(file) =>
+                  capture('CCCD_FRONT', file, {
+                    vehicleId: vehicle.vehicleId,
+                    sessionType: 'CHECK_IN',
+                    licensePlate: vehicle.licensePlate,
+                    source: 'QR_CODE',
+                  })
+                }
+              />
               <IdCardPhotosCard
                 getSlot={getSlot}
-                onCapture={capture}
+                onCapture={(key, file) =>
+                  capture(key, file, {
+                    vehicleId: vehicle.vehicleId,
+                    sessionType: 'CHECK_IN',
+                    licensePlate: vehicle.licensePlate,
+                  })
+                }
                 readyCount={idCardReady}
                 showMissing={showMissingIdCard}
               />
@@ -164,7 +182,11 @@ export default function CheckIn() {
               title="Ảnh ngoại thất"
               getSlot={getSlot}
               onCapture={(key, file) =>
-                capture(key, file, { vehicleId: vehicle.vehicleId, sessionType: 'CHECK_IN' })
+                capture(key, file, {
+                  vehicleId: vehicle.vehicleId,
+                  sessionType: 'CHECK_IN',
+                  licensePlate: vehicle.licensePlate,
+                })
               }
               readyCount={vehicleReady}
               disabled={isSubmitting}

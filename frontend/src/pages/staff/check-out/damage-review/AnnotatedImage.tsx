@@ -73,6 +73,7 @@ export function AnnotatedImage({
           src={src}
           alt={alt}
           draggable={false}
+          decoding="async"
           className="absolute inset-0 h-full w-full select-none object-contain"
           onLoad={(event) =>
             setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })

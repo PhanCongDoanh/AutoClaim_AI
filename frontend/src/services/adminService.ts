@@ -49,21 +49,41 @@ export const adminService = {
     return data
   },
 
-  async createVehicle(vehicle: VehicleFormData): Promise<VehicleResponse> {
+  async createVehicle(vehicle: VehicleFormData, onProgress?: (percent: number) => void): Promise<VehicleResponse> {
     const { data } = await axiosInstance.post<VehicleResponse>(
       '/admin/vehicles',
       toVehicleFormData(vehicle),
-      MULTIPART_CONFIG,
+      {
+        ...MULTIPART_CONFIG,
+        onUploadProgress: (progressEvent) => {
+          if (progressEvent.total && onProgress) {
+            const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total)
+            onProgress(percent)
+          }
+        },
+      },
     )
     return data
   },
 
   /** Omitting `avatar` keeps the current photo; the API has no way to remove one. */
-  async updateVehicle(vehicleId: UUID, vehicle: VehicleFormData): Promise<VehicleResponse> {
+  async updateVehicle(
+    vehicleId: UUID,
+    vehicle: VehicleFormData,
+    onProgress?: (percent: number) => void,
+  ): Promise<VehicleResponse> {
     const { data } = await axiosInstance.put<VehicleResponse>(
       `/admin/vehicles/${vehicleId}`,
       toVehicleFormData(vehicle),
-      MULTIPART_CONFIG,
+      {
+        ...MULTIPART_CONFIG,
+        onUploadProgress: (progressEvent) => {
+          if (progressEvent.total && onProgress) {
+            const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total)
+            onProgress(percent)
+          }
+        },
+      },
     )
     return data
   },

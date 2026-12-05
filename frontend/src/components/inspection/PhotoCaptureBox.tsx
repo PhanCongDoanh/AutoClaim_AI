@@ -24,6 +24,8 @@ interface PhotoCaptureBoxProps {
   demoImageUrl?: string
   /** Inspection session type */
   sessionType?: 'CHECK_IN' | 'CHECK_OUT'
+  /** Optional custom handler to open the in-app camera modal instead of raw file input. */
+  onOpenCamera?: () => void
 }
 
 function formatTime(date: Date): string {
@@ -41,6 +43,7 @@ export function PhotoCaptureBox({
   referenceUrl,
   demoImageUrl,
   sessionType = 'CHECK_IN',
+  onOpenCamera,
 }: PhotoCaptureBoxProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [isEnlarged, setIsEnlarged] = useState(false)
@@ -53,7 +56,12 @@ export function PhotoCaptureBox({
   const isReady = variant === 'document' ? Boolean(photo) && !isValidating && !error && isValid : isValid
 
   function openPicker() {
-    if (!disabled && !isValidating) inputRef.current?.click()
+    if (disabled || isValidating) return
+    if (onOpenCamera) {
+      onOpenCamera()
+      return
+    }
+    inputRef.current?.click()
   }
 
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
@@ -94,6 +102,13 @@ export function PhotoCaptureBox({
             src={referenceUrl || demoImageUrl}
             alt={`Góc chụp hướng dẫn: ${label}`}
             className="h-full w-full object-cover opacity-85 transition-opacity group-hover:opacity-95"
+            loading="lazy"
+            decoding="async"
+            onError={(e) => {
+              if (demoImageUrl && e.currentTarget.src !== demoImageUrl) {
+                e.currentTarget.src = demoImageUrl
+              }
+            }}
           />
           <span className="absolute right-2 top-2 rounded bg-slate-900/80 px-2 py-0.5 text-[10px] font-semibold text-white shadow backdrop-blur-sm">
             Góc chụp hướng dẫn
@@ -152,6 +167,7 @@ export function PhotoCaptureBox({
             alt={isCheckIn ? `Góc chụp hướng dẫn: ${label}` : `Ảnh lúc giao xe: ${label}`}
             className="aspect-[4/3] w-full object-cover"
             loading="lazy"
+            decoding="async"
           />
           <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-center text-[9px] font-medium text-white flex items-center justify-center gap-0.5">
             <Eye className="h-2.5 w-2.5" />
@@ -194,11 +210,12 @@ export function PhotoCaptureBox({
   )
 
   if (variant === 'document') {
+    const isFromQr = photo?.source === 'QR_CODE'
     return (
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <p className="text-[14px] font-semibold text-slate-800">{label}</p>
-          {isReady && <CapturedBadge />}
+          {isReady && <CapturedBadge label={isFromQr ? 'Đã chụp (Từ QR Code)' : 'Đã chụp'} />}
         </div>
         {frame}
         {input}
@@ -330,11 +347,11 @@ export function PhotoCaptureBox({
   )
 }
 
-function CapturedBadge() {
+function CapturedBadge({ label = 'Đã chụp' }: { label?: string }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
-      <Check className="h-3 w-3" strokeWidth={3} />
-      Đã chụp
+      <Check className="h-3 w-3 shrink-0" strokeWidth={3} />
+      {label}
     </span>
   )
 }

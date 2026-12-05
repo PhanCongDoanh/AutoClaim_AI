@@ -1,16 +1,17 @@
 import { CircleCheck, Lock } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { AngleDiagram } from '@/components/inspection/AngleDiagram'
+import { InAppCameraModal } from '@/components/inspection/InAppCameraModal'
 import { PhotoCaptureBox } from '@/components/inspection/PhotoCaptureBox'
 import { ANGLE_LABELS, DEMO_ANGLE_IMAGES, VEHICLE_PHOTO_KEYS } from '@/components/inspection/photoAngles'
-import { isSlotReady, type PhotoSlot } from '@/hooks/usePhotoCapture'
+import { isSlotReady, type CaptureOutcome, type PhotoSlot } from '@/hooks/usePhotoCapture'
 import { cn } from '@/lib/utils'
 import { CHECK_IN_CARD_CLASS } from '@/pages/staff/check-in/SectionCardHeader'
 import type { AngleCode } from '@/types'
 
 interface VehicleAnglesStepProps {
   getSlot: (key: AngleCode) => PhotoSlot
-  onCapture: (key: AngleCode, file: File) => void
+  onCapture: (key: AngleCode, file: File) => Promise<CaptureOutcome> | void
   readyCount: number
   disabled: boolean
   /** Heading next to the progress bar, e.g. "Ảnh ngoại thất" / "Ảnh trả xe". */
@@ -37,6 +38,7 @@ export function VehicleAnglesStep({
   referenceUrls,
   sessionType = 'CHECK_IN',
 }: VehicleAnglesStepProps) {
+  const [cameraAngle, setCameraAngle] = useState<AngleCode | null>(null)
   const total = VEHICLE_PHOTO_KEYS.length
   const isComplete = readyCount === total
   const isCaptured = (key: AngleCode) => isSlotReady(getSlot(key))
@@ -95,6 +97,7 @@ export function VehicleAnglesStep({
               label={ANGLE_LABELS[key]}
               slot={getSlot(key)}
               onSelect={(file) => onCapture(key, file)}
+              onOpenCamera={() => setCameraAngle(key)}
               disabled={disabled}
               referenceUrl={referenceUrls?.[key]}
               demoImageUrl={DEMO_ANGLE_IMAGES[key]}
@@ -113,6 +116,19 @@ export function VehicleAnglesStep({
           </div>
         )}
       </div>
+
+      {cameraAngle && (
+        <InAppCameraModal
+          open
+          initialAngle={cameraAngle}
+          sessionType={sessionType}
+          guidedMode
+          getSlot={getSlot}
+          referenceUrls={referenceUrls}
+          onAcceptPhoto={(angle, file) => onCapture(angle, file)}
+          onClose={() => setCameraAngle(null)}
+        />
+      )}
     </div>
   )
 }

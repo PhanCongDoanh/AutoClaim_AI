@@ -1,5 +1,6 @@
-import { Car, Check, User, Users } from 'lucide-react'
-import { Fragment } from 'react'
+import { Check, User, Users } from 'lucide-react'
+import { Fragment, useState } from 'react'
+import { CarIllustration } from '@/components/vehicle/CarIllustration'
 import { cn } from '@/lib/utils'
 import { CHECK_IN_CARD_CLASS } from '@/pages/staff/check-in/SectionCardHeader'
 
@@ -31,6 +32,9 @@ export function VehicleSummaryCard({
   renterName,
   stepsLabel = 'Các bước thực hiện',
 }: VehicleSummaryCardProps) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const [isImgLoading, setIsImgLoading] = useState(Boolean(vehicle.avatarUrl))
+
   return (
     <div
       className={cn(
@@ -39,11 +43,27 @@ export function VehicleSummaryCard({
       )}
     >
       <div className="flex min-w-0 items-center gap-4">
-        <div className="flex h-[60px] w-[84px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 text-slate-400 shadow-[0_4px_12px_-6px_rgba(15,23,42,0.3)]">
-          {vehicle.avatarUrl ? (
-            <img src={vehicle.avatarUrl} alt={vehicle.model} className="h-full w-full object-cover" />
+        <div className="relative flex h-[60px] w-[84px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 text-slate-400 shadow-[0_4px_12px_-6px_rgba(15,23,42,0.3)]">
+          {vehicle.avatarUrl && vehicle.avatarUrl !== failedUrl ? (
+            <>
+              {isImgLoading && (
+                <div className="absolute inset-0 animate-pulse bg-slate-200" />
+              )}
+              <img
+                src={vehicle.avatarUrl}
+                alt={vehicle.model}
+                className={cn('h-full w-full object-cover transition-opacity duration-200', isImgLoading ? 'opacity-0' : 'opacity-100')}
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setIsImgLoading(false)}
+                onError={() => {
+                  setFailedUrl(vehicle.avatarUrl)
+                  setIsImgLoading(false)
+                }}
+              />
+            </>
           ) : (
-            <Car className="h-7 w-7" />
+            <CarIllustration seed={vehicle.licensePlate} />
           )}
         </div>
         <div className="min-w-0 space-y-1.5">

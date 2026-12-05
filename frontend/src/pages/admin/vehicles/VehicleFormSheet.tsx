@@ -1,6 +1,8 @@
-import { Check, Eye, Loader2, Trash2, Upload } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
+import { Camera, Check, Eye, Loader2, Trash2, Upload } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
+import { InAppCameraModal } from '@/components/inspection/InAppCameraModal'
 import { ANGLE_LABELS, VEHICLE_PHOTO_KEYS } from '@/components/inspection/photoAngles'
+import { EMPTY_PHOTO_SLOT, type CaptureOutcome, type PhotoSlot } from '@/hooks/usePhotoCapture'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
@@ -85,6 +87,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
   const [previewUrl, setPreviewUrl] = useState<string | null>(currentAvatarUrl)
   const [isCompressing, setIsCompressing] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null)
   const [errors, setErrors] = useState<FormErrors>({})
   const seatsId = useId()
 
@@ -96,6 +99,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
   const [deletedAngles, setDeletedAngles] = useState<Set<AngleCode>>(new Set())
   const [compressingAngle, setCompressingAngle] = useState<AngleCode | null>(null)
   const [enlargedImage, setEnlargedImage] = useState<{ url: string; label: string } | null>(null)
+  const [cameraAngle, setCameraAngle] = useState<AngleCode | null>(null)
 
   const ownedPreviewRef = useRef<string | null>(null)
   const ownedAnglePreviewsRef = useRef<Partial<Record<AngleCode, string>>>({})
@@ -172,14 +176,46 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
     setPreviewUrl(currentAvatarUrl)
   }
 
-  async function handleAngleFile(angle: AngleCode, file: File) {
+  const getReferenceSlot = useCallback(
+    (angle: AngleCode): PhotoSlot => {
+      const preview = referencePreviews[angle]
+      const existing = !deletedAngles.has(angle) ? existingRefs[angle] : undefined
+      const url = preview || existing
+      if (!url) return EMPTY_PHOTO_SLOT
+      return {
+        photo: {
+          file: referenceFiles[angle] ?? new File([], `${angle}.jpg`, { type: 'image/jpeg' }),
+          previewUrl: url,
+          capturedAt: new Date(),
+        },
+        isCompressing: compressingAngle === angle,
+        status: 'VALID',
+        validationResult: null,
+        error: null,
+      }
+    },
+    [compressingAngle, deletedAngles, existingRefs, referenceFiles, referencePreviews],
+  )
+
+  const openGuidedCameraFromFirstMissing = useCallback(() => {
+    const firstMissing = VEHICLE_PHOTO_KEYS.find((angle) => {
+      const preview = referencePreviews[angle]
+      const existing = !deletedAngles.has(angle) ? existingRefs[angle] : undefined
+      return !preview && !existing
+    })
+    setCameraAngle(firstMissing ?? VEHICLE_PHOTO_KEYS[0])
+  }, [deletedAngles, existingRefs, referencePreviews])
+
+  async function handleAngleFile(angle: AngleCode, file: File): Promise<CaptureOutcome> {
     if (!ACCEPTED_TYPES.includes(file.type)) {
-      toast.error('Chỉ hỗ trợ ảnh JPG hoặc PNG.')
-      return
+      const msg = 'Chỉ hỗ trợ ảnh JPG hoặc PNG.'
+      toast.error(msg)
+      return { status: 'INVALID', message: msg }
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      toast.error('Ảnh vượt quá 5MB.')
-      return
+      const msg = 'Ảnh vượt quá 5MB.'
+      toast.error(msg)
+      return { status: 'INVALID', message: msg }
     }
 
     setCompressingAngle(angle)
@@ -199,8 +235,11 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
         next.delete(angle)
         return next
       })
+      return { status: 'VALID' }
     } catch {
-      toast.error(`Không thể xử lý ảnh góc ${ANGLE_LABELS[angle]}. Vui lòng thử lại.`)
+      const msg = `Không thể xử lý ảnh góc ${ANGLE_LABELS[angle]}. Vui lòng thử lại.`
+      toast.error(msg)
+      return { status: 'ERROR', message: msg }
     } finally {
       setCompressingAngle(null)
     }
@@ -252,10 +291,11 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
     }
 
     setIsSubmitting(true)
+    setUploadPercent(0)
     try {
       const saved = vehicle
-        ? await adminService.updateVehicle(vehicle.vehicleId, payload)
-        : await adminService.createVehicle(payload)
+        ? await adminService.updateVehicle(vehicle.vehicleId, payload, (percent) => setUploadPercent(percent))
+        : await adminService.createVehicle(payload, (percent) => setUploadPercent(percent))
       onSaved(saved)
     } catch (err) {
       const message = getErrorMessage(err)
@@ -265,6 +305,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
         toast.error(vehicle ? 'Không lưu được thay đổi' : 'Không thêm được xe', { description: message })
       }
       setIsSubmitting(false)
+      setUploadPercent(null)
     }
   }
 
@@ -339,21 +380,33 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
 
           {/* 8 Reference Angles Section */}
           <div className="space-y-3 pt-2">
-            <div className="flex flex-col gap-1 border-t border-slate-100 pt-4">
-              <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label className="text-[15px] font-bold text-slate-900">
                   8 ảnh ngoại thất gốc (Ảnh chuẩn tham chiếu)
                 </Label>
-                {isLoadingRefs && (
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Đang tải ảnh gốc…
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {isLoadingRefs && (
+                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Đang tải…
+                    </span>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={isSubmitting}
+                    onClick={openGuidedCameraFromFirstMissing}
+                    className="h-8 gap-1.5 rounded-lg border-brand-200 bg-brand-50/70 px-2.5 text-xs font-semibold text-brand-700 hover:bg-brand-100"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    Chụp liên hoàn 8 góc
+                  </Button>
+                </div>
               </div>
               <p className="text-xs text-muted-foreground">
-                Tải lên 8 ảnh theo thứ tự từ góc 1 đến góc 8. Ảnh này được lưu theo xe để hướng dẫn nhân viên căn góc lúc
-                Check-in và Check-out.
+                Chụp trực tiếp bằng camera có khung hướng dẫn hoặc tải lên từ thư viện theo thứ tự từ góc 1 đến góc 8.
               </p>
             </div>
 
@@ -374,7 +427,8 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
                     imageUrl={currentUrl}
                     isBusy={isBusy}
                     disabled={isSubmitting}
-                    onFileSelected={(file) => handleAngleFile(angleCode, file)}
+                    onOpenCamera={() => setCameraAngle(angleCode)}
+                    onFileSelected={(file) => void handleAngleFile(angleCode, file)}
                     onDelete={() => handleDeleteAngle(angleCode)}
                     onView={() => currentUrl && setEnlargedImage({ url: currentUrl, label: `${angleIndex}. ${label}` })}
                   />
@@ -384,6 +438,21 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
           </div>
         </SheetBody>
 
+        {isSubmitting && uploadPercent !== null && (
+          <div className="space-y-1.5 px-6 pb-2 pt-1">
+            <div className="flex justify-between text-xs font-medium text-slate-600">
+              <span>{uploadPercent < 100 ? `Đang tải ảnh lên (${uploadPercent}%)…` : 'Đang xử lý & lưu dữ liệu xe…'}</span>
+              <span>{uploadPercent}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full bg-brand-600 transition-all duration-200"
+                style={{ width: `${uploadPercent}%` }}
+              />
+            </div>
+          </div>
+        )}
+
         <SheetFooter>
           <SheetClose asChild>
             <Button type="button" variant="secondary" disabled={isSubmitting}>
@@ -392,7 +461,13 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
           </SheetClose>
           <Button type="submit" disabled={isCompressing || isSubmitting || compressingAngle !== null}>
             {isSubmitting ? <Loader2 className="animate-spin" /> : <Check />}
-            {isSubmitting ? 'Đang lưu…' : vehicle ? 'Lưu thay đổi' : 'Lưu xe'}
+            {isSubmitting
+              ? uploadPercent !== null && uploadPercent < 100
+                ? `Đang tải ${uploadPercent}%…`
+                : 'Đang lưu…'
+              : vehicle
+                ? 'Lưu thay đổi'
+                : 'Lưu xe'}
           </Button>
         </SheetFooter>
       </form>
@@ -410,6 +485,19 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
             </div>
           </DialogContent>
         </Dialog>
+      )}
+
+      {/* Guided 8-angle WebRTC Camera Modal */}
+      {cameraAngle && (
+        <InAppCameraModal
+          open
+          initialAngle={cameraAngle}
+          sessionType="CHECK_IN"
+          guidedMode
+          getSlot={getReferenceSlot}
+          onAcceptPhoto={(angle, file) => handleAngleFile(angle, file)}
+          onClose={() => setCameraAngle(null)}
+        />
       )}
     </>
   )
@@ -516,18 +604,20 @@ interface AngleReferenceCardProps {
   imageUrl: string | null
   isBusy: boolean
   disabled: boolean
+  onOpenCamera: () => void
   onFileSelected: (file: File) => void
   onDelete: () => void
   onView: () => void
 }
 
-/** Single angle reference photo slot (1 of 8): preview, replace, delete. Device upload only. */
+/** Single angle reference photo slot (1 of 8): WebRTC camera + device upload fallback, preview, delete. */
 function AngleReferenceCard({
   index,
   label,
   imageUrl,
   isBusy,
   disabled,
+  onOpenCamera,
   onFileSelected,
   onDelete,
   onView,
@@ -564,7 +654,7 @@ function AngleReferenceCard({
           <>
             <img src={imageUrl} alt={`${index}. ${label}`} className="h-full w-full object-cover" />
             {/* Action buttons on hover / overlay */}
-            <div className="absolute inset-0 flex items-center justify-center gap-1.5 bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+            <div className="absolute inset-0 flex items-center justify-center gap-1 bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
               <Button
                 type="button"
                 size="icon"
@@ -579,8 +669,19 @@ function AngleReferenceCard({
                 type="button"
                 size="icon"
                 variant="secondary"
+                className="h-7 w-7 rounded-full bg-white/90 text-brand-700 hover:bg-white shadow"
+                title="Chụp lại bằng Camera"
+                onClick={onOpenCamera}
+                disabled={disabled || isBusy}
+              >
+                <Camera className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                type="button"
+                size="icon"
+                variant="secondary"
                 className="h-7 w-7 rounded-full bg-white/90 text-slate-800 hover:bg-white shadow"
-                title="Thay thế ảnh từ thiết bị"
+                title="Chọn ảnh từ thư viện"
                 onClick={openFilePicker}
                 disabled={disabled || isBusy}
               >
@@ -600,16 +701,28 @@ function AngleReferenceCard({
             </div>
           </>
         ) : (
-          <button
-            type="button"
-            onClick={openFilePicker}
-            disabled={disabled || isBusy}
-            className="flex h-full w-full flex-col items-center justify-center gap-1 text-slate-400 hover:text-brand-600 transition-colors focus-visible:outline-none"
-            title={`Tải ảnh góc ${index}: ${label} từ thiết bị`}
-          >
-            <Upload className="h-5 w-5" />
-            <span className="text-[10px] font-medium text-slate-500">Tải ảnh lên</span>
-          </button>
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 p-1.5">
+            <button
+              type="button"
+              onClick={onOpenCamera}
+              disabled={disabled || isBusy}
+              className="flex flex-1 w-full flex-col items-center justify-center gap-1 rounded text-brand-600 hover:bg-brand-50/70 transition-colors focus-visible:outline-none"
+              title={`Chụp góc ${index}: ${label} bằng Camera`}
+            >
+              <Camera className="h-5 w-5" />
+              <span className="text-[10px] font-semibold">Chụp ảnh</span>
+            </button>
+            <button
+              type="button"
+              onClick={openFilePicker}
+              disabled={disabled || isBusy}
+              className="inline-flex w-full items-center justify-center gap-1 rounded border border-slate-200 bg-slate-50 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              title={`Chọn ảnh góc ${index}: ${label} từ thư viện`}
+            >
+              <Upload className="h-2.5 w-2.5" />
+              Thư viện
+            </button>
+          </div>
         )}
 
         {isBusy && (
@@ -619,7 +732,7 @@ function AngleReferenceCard({
         )}
       </div>
 
-      {/* Hidden file input: only device file picker, NO capture attribute */}
+      {/* Hidden file input: device gallery fallback */}
       <input
         ref={fileInputRef}
         type="file"

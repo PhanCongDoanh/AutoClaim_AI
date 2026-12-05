@@ -50,7 +50,9 @@ export default function Maintenance() {
       .catch((err: unknown) => {
         if (ignore) return
         const status = err instanceof AxiosError ? err.response?.status : undefined
-        if (status === 404 || status === 409) {
+        const errData = err instanceof AxiosError ? (err.response?.data as { message?: string } | undefined) : undefined
+        const isEndpointNotFound = status === 404 && errData?.message === 'Endpoint not found'
+        if ((status === 404 && !isEndpointNotFound) || status === 409) {
           setState({ requestKey, vehicle: null, notInMaintenance: true, error: null })
         } else {
           setState({ requestKey, vehicle: null, notInMaintenance: false, error: getErrorMessage(err) })
