@@ -1,4 +1,4 @@
-import { AlertCircle, CalendarClock, CalendarPlus, ImageOff, RotateCw, ScanLine, User } from 'lucide-react'
+import { AlertCircle, CalendarClock, CalendarPlus, ImageOff, Phone, RotateCw, ScanLine, User } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ANGLE_LABELS, ID_CARD_PHOTO_KEYS, VEHICLE_PHOTO_KEYS } from '@/components/inspection/photoAngles'
@@ -16,34 +16,53 @@ import {
 import { CarIllustration } from '@/components/vehicle/CarIllustration'
 import { VehicleStatusBadge } from '@/components/vehicle/VehicleStatusBadge'
 import { useSessionResults } from '@/hooks/useSessionResults'
-import { formatDateTime, getDueState } from '@/lib/format'
+import { formatDateTime, getDueState, getOverdueDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { AngleCode, ImageResult, VehicleResponse } from '@/types'
+import { ExtendBookingDialog } from './ExtendBookingDialog'
 
 interface RentedVehicleSheetProps {
   /** The rented vehicle to show; null closes the sheet. */
   vehicle: VehicleResponse | null
   onOpenChange: (open: boolean) => void
+  onUpdated?: () => void
 }
 
 /** Mockup 06: renter, ID card, rental times and check-in photos of a rented vehicle, before check-out. */
-export function RentedVehicleSheet({ vehicle, onOpenChange }: RentedVehicleSheetProps) {
+export function RentedVehicleSheet({ vehicle, onOpenChange, onUpdated }: RentedVehicleSheetProps) {
   return (
     <Sheet open={Boolean(vehicle)} onOpenChange={onOpenChange}>
       <SheetContent className="sm:max-w-xl">
-        {vehicle && <RentedVehicleDetails key={vehicle.vehicleId} vehicle={vehicle} />}
+        {vehicle && (
+          <RentedVehicleDetails
+            key={vehicle.vehicleId}
+            vehicle={vehicle}
+            onOpenChange={onOpenChange}
+            onUpdated={onUpdated}
+          />
+        )}
       </SheetContent>
     </Sheet>
   )
 }
 
-function RentedVehicleDetails({ vehicle }: { vehicle: VehicleResponse }) {
+function RentedVehicleDetails({
+  vehicle,
+  onOpenChange,
+  onUpdated,
+}: {
+  vehicle: VehicleResponse
+  onOpenChange: (open: boolean) => void
+  onUpdated?: () => void
+}) {
+  const [isExtendOpen, setIsExtendOpen] = useState(false)
   const { data, isLoading, error, refetch } = useSessionResults(vehicle.checkInSessionId)
   const imageByAngle = new Map<AngleCode, ImageResult>(data?.images.map((image) => [image.angleCode, image]))
   const vehiclePhotos = VEHICLE_PHOTO_KEYS.map((key) => imageByAngle.get(key)).filter(
     (image): image is ImageResult => Boolean(image),
   )
   const dueState = getDueState(vehicle.expectedReturnAt)
+  const overdueInfo = getOverdueDuration(vehicle.expectedReturnAt)
 
   return (
     <>
@@ -86,11 +105,20 @@ function RentedVehicleDetails({ vehicle }: { vehicle: VehicleResponse }) {
             </div>
             <div>
               <dt className="text-xs text-muted-foreground">Số điện thoại</dt>
-              <dd className="font-medium text-foreground">
+              <dd className="font-medium text-foreground flex items-center justify-between gap-2 mt-0.5">
                 {vehicle.renterPhone ? (
-                  <a href={`tel:${vehicle.renterPhone}`} className="hover:underline">
-                    {vehicle.renterPhone}
-                  </a>
+                  <>
+                    <a href={`tel:${vehicle.renterPhone}`} className="hover:underline text-brand-600 font-semibold">
+                      {vehicle.renterPhone}
+                    </a>
+                    <a
+                      href={`tel:${vehicle.renterPhone}`}
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors"
+                    >
+                      <Phone className="h-3 w-3" />
+                      Gọi khách
+                    </a>
+                  </>
                 ) : (
                   '—'
                 )}
@@ -112,6 +140,24 @@ function RentedVehicleDetails({ vehicle }: { vehicle: VehicleResponse }) {
             </div>
           </div>
         </section>
+
+        {overdueInfo.isOverdue && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 text-red-800">
+            <div className="flex items-center gap-2.5 text-sm font-semibold">
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <span>Đã quá hạn {overdueInfo.label}</span>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="border-red-300 bg-white text-xs font-semibold text-red-700 hover:bg-red-50"
+              onClick={() => setIsExtendOpen(true)}
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+              Gia hạn ngay
+            </Button>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <TimeBox icon={<CalendarPlus className="h-4 w-4" />} label="Nhận xe" value={formatDateTime(vehicle.checkInAt)} />
@@ -164,10 +210,16 @@ function RentedVehicleDetails({ vehicle }: { vehicle: VehicleResponse }) {
         </section>
       </SheetBody>
 
-      <SheetFooter>
+      <SheetFooter className="flex-col sm:flex-row gap-2">
         <SheetClose asChild>
           <Button variant="secondary">Đóng</Button>
         </SheetClose>
+        {vehicle.activeBookingId && (
+          <Button variant="secondary" onClick={() => setIsExtendOpen(true)}>
+            <CalendarClock className="h-4 w-4" />
+            Gia hạn thuê
+          </Button>
+        )}
         {vehicle.activeBookingId && (
           <Button asChild>
             <Link to={`/staff/check-out?bookingId=${vehicle.activeBookingId}`}>
@@ -177,6 +229,18 @@ function RentedVehicleDetails({ vehicle }: { vehicle: VehicleResponse }) {
           </Button>
         )}
       </SheetFooter>
+
+      {vehicle.activeBookingId && (
+        <ExtendBookingDialog
+          open={isExtendOpen}
+          onOpenChange={setIsExtendOpen}
+          vehicle={vehicle}
+          onExtended={() => {
+            onUpdated?.()
+            onOpenChange(false)
+          }}
+        />
+      )}
     </>
   )
 }

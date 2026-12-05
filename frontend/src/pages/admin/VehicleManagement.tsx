@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  CalendarClock,
   Car,
   History,
   MoreHorizontal,
@@ -28,7 +29,10 @@ import { VehicleGridSkeleton } from '@/components/vehicle/VehicleGridSkeleton'
 import { VehicleStatusTabs } from '@/components/vehicle/VehicleStatusTabs'
 import { VEHICLE_STATUS_META } from '@/components/vehicle/vehicleStatus'
 import { useAdminVehicles } from '@/hooks/useAdminVehicles'
+import { getDueState } from '@/lib/format'
+import { invalidateAngle1Fallback } from '@/lib/vehicleFallbackImage'
 import { cn } from '@/lib/utils'
+import { ExtendBookingDialog } from '@/pages/staff/dashboard/ExtendBookingDialog'
 import type { UUID, VehicleResponse, VehicleStatus } from '@/types'
 import { DeleteVehicleDialog } from './vehicles/DeleteVehicleDialog'
 import { normalizePlate } from './vehicles/licensePlate'
@@ -68,6 +72,8 @@ export default function VehicleManagement() {
 
   const [status, setStatus] = useState<VehicleStatus>(() => getInitialStatus(locationState))
   const [search, setSearch] = useState('')
+  const [rentedFilter, setRentedFilter] = useState<'all' | 'overdue'>('all')
+  const [extendTarget, setExtendTarget] = useState<VehicleResponse | null>(null)
   const [formState, setFormState] = useState<FormState>({ open: false, vehicle: null })
   const [deleteTarget, setDeleteTarget] = useState<VehicleResponse | null>(null)
 
@@ -115,6 +121,7 @@ export default function VehicleManagement() {
   }
 
   function handleSaved(saved: VehicleResponse) {
+    invalidateAngle1Fallback(saved.vehicleId)
     if (formState.vehicle) {
       toast.success('Đã lưu thay đổi', { description: `${saved.model} · ${saved.licensePlate}` })
     } else {
@@ -159,23 +166,65 @@ export default function VehicleManagement() {
       )
     }
 
+    const overdueCount = tabStatus === 'RENTED'
+      ? tabVehicles.filter((v) => getDueState(v.expectedReturnAt) === 'overdue').length
+      : 0
+    const displayVehicles = tabStatus === 'RENTED' && rentedFilter === 'overdue'
+      ? tabVehicles.filter((v) => getDueState(v.expectedReturnAt) === 'overdue')
+      : tabVehicles
+
     return (
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {tabVehicles.map((vehicle) => (
-          <VehicleCard
-            key={vehicle.vehicleId}
-            vehicle={vehicle}
-            showMaintenanceSummary
-            menu={
-              <VehicleActionsMenu
+      <div className="space-y-4">
+        {tabStatus === 'RENTED' && (
+          <div className="flex items-center gap-2">
+            <Button
+              variant={rentedFilter === 'all' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setRentedFilter('all')}
+              className="rounded-full text-xs"
+            >
+              Tất cả ({tabVehicles.length})
+            </Button>
+            <Button
+              variant={rentedFilter === 'overdue' ? 'destructive' : 'secondary'}
+              size="sm"
+              onClick={() => setRentedFilter('overdue')}
+              className={cn(
+                'rounded-full text-xs gap-1.5',
+                rentedFilter !== 'overdue' && overdueCount > 0 && 'border-red-200 text-red-600 hover:bg-red-50',
+              )}
+            >
+              Quá hạn ({overdueCount})
+            </Button>
+          </div>
+        )}
+
+        {displayVehicles.length === 0 ? (
+          <p className="py-12 text-center text-sm text-muted-foreground">
+            {rentedFilter === 'overdue'
+              ? 'Không có xe nào đang quá hạn trả.'
+              : `Không có xe nào khớp “${search.trim()}”.`}
+          </p>
+        ) : (
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {displayVehicles.map((vehicle) => (
+              <VehicleCard
+                key={vehicle.vehicleId}
                 vehicle={vehicle}
-                onEdit={() => setFormState({ open: true, vehicle })}
-                onDelete={() => setDeleteTarget(vehicle)}
+                showMaintenanceSummary
+                menu={
+                  <VehicleActionsMenu
+                    vehicle={vehicle}
+                    onEdit={() => setFormState({ open: true, vehicle })}
+                    onDelete={() => setDeleteTarget(vehicle)}
+                    onExtend={() => setExtendTarget(vehicle)}
+                  />
+                }
+                actions={vehicle.status === 'MAINTENANCE' ? <AdminCardAction vehicle={vehicle} /> : null}
               />
-            }
-            actions={vehicle.status === 'MAINTENANCE' ? <AdminCardAction vehicle={vehicle} /> : null}
-          />
-        ))}
+            ))}
+          </div>
+        )}
       </div>
     )
   }
@@ -238,6 +287,13 @@ export default function VehicleManagement() {
         onOpenChange={(open) => !open && setDeleteTarget(null)}
         onDeleted={handleDeleted}
       />
+
+      <ExtendBookingDialog
+        open={Boolean(extendTarget)}
+        onOpenChange={(open) => !open && setExtendTarget(null)}
+        vehicle={extendTarget}
+        onExtended={refetch}
+      />
     </section>
   )
 }
@@ -246,9 +302,10 @@ interface VehicleActionsMenuProps {
   vehicle: VehicleResponse
   onEdit: () => void
   onDelete: () => void
+  onExtend?: () => void
 }
 
-function VehicleActionsMenu({ vehicle, onEdit, onDelete }: VehicleActionsMenuProps) {
+function VehicleActionsMenu({ vehicle, onEdit, onDelete, onExtend }: VehicleActionsMenuProps) {
   return (
     // Non-modal so opening the Sheet/AlertDialog from an item doesn't fight over focus and pointer events.
     <DropdownMenu modal={false}>
@@ -267,6 +324,12 @@ function VehicleActionsMenu({ vehicle, onEdit, onDelete }: VehicleActionsMenuPro
           <Pencil />
           Sửa thông tin xe
         </DropdownMenuItem>
+        {vehicle.status === 'RENTED' && onExtend && (
+          <DropdownMenuItem onSelect={onExtend}>
+            <CalendarClock />
+            Gia hạn thuê xe
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem disabled>
           <History />
           Lịch sử thuê xe
@@ -289,12 +352,15 @@ function AdminCardAction({ vehicle }: { vehicle: VehicleResponse }) {
     return (
       <Button
         asChild
-        variant="secondary"
-        className={cn(VEHICLE_CARD_ACTION_CLASS, 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50')}
+        variant="soft"
+        className={cn(
+          VEHICLE_CARD_ACTION_CLASS,
+          'border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100',
+        )}
       >
         <Link to={`/admin/maintenance/${vehicle.vehicleId}`}>
           <Wrench />
-          Xem bảo trì
+          Nghiệm thu bảo trì
         </Link>
       </Button>
     )

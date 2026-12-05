@@ -1,5 +1,5 @@
 import { Columns2, Maximize2, SlidersHorizontal, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -37,6 +37,20 @@ export function DamageViewer({
   onSelectDamage,
 }: DamageViewerProps) {
   const [isZoomed, setIsZoomed] = useState(false)
+
+  // Preload BEFORE & AFTER images for instant angle switching
+  useEffect(() => {
+    session.images.forEach((img) => {
+      if (img.checkInImageUrl) {
+        const i1 = new Image()
+        i1.src = img.checkInImageUrl
+      }
+      if (img.imageUrl) {
+        const i2 = new Image()
+        i2.src = img.imageUrl
+      }
+    })
+  }, [session.images])
 
   const activeDamages = image.damages.filter((damage) => !damage.isOverridden)
   const overlays: DamageOverlay[] = activeDamages.flatMap((damage) => {

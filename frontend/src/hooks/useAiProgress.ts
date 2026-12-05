@@ -3,7 +3,7 @@ import { getErrorMessage } from '@/services/apiClient'
 import { inspectionService } from '@/services/inspectionService'
 import type { AiProgress, UUID } from '@/types'
 
-const POLL_INTERVAL_MS = 1500
+const POLL_INTERVAL_MS = 1000
 /** After this long without DONE/FAILED the UI offers a retry. */
 const TIMEOUT_MS = 3 * 60 * 1000
 

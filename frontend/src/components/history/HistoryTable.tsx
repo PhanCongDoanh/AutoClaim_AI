@@ -1,8 +1,12 @@
-import { CircleCheck, Eye, TriangleAlert } from 'lucide-react'
+import { CircleCheck, Eye, ShieldAlert, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { CarIllustration } from '@/components/vehicle/CarIllustration'
+import {
+  useHighConfidenceOverrides,
+  type HighConfidenceOverrideInfo,
+} from '@/hooks/useHighConfidenceOverrides'
 import { formatDateTime, formatShortDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { InspectionHistoryItem } from '@/types'
@@ -24,6 +28,8 @@ interface HistoryTableProps {
 export function HistoryTable({ items, historySearch, isFetching, basePath, variant }: HistoryTableProps) {
   const linkState: HistoryDetailLocationState = { historySearch }
   const isAdmin = variant === 'admin'
+  const highConfOverrides = useHighConfidenceOverrides(items, isAdmin)
+
   return (
     <div className={cn('transition-opacity', isFetching && 'pointer-events-none opacity-60')} aria-busy={isFetching}>
       <div className="hidden overflow-x-auto md:block">
@@ -42,42 +48,50 @@ export function HistoryTable({ items, historySearch, isFetching, basePath, varia
             </tr>
           </thead>
           <tbody className="divide-y">
-            {items.map((item) => (
-              <tr key={item.checkOutSessionId} className="hover:bg-slate-50/70">
-                <td className="px-5 py-3">
-                  <VehicleCell item={item} />
-                </td>
-                <td className="px-3 py-3">
-                  <RenterCell item={item} />
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 text-slate-600">{formatShortDateTime(item.checkInAt)}</td>
-                <td className="whitespace-nowrap px-3 py-3 font-medium text-slate-900">
-                  {formatDateTime(item.checkOutAt)}
-                </td>
-                {isAdmin && (
-                  <td className="px-3 py-3">
-                    <StaffCell item={item} />
+            {items.map((item) => {
+              const highConf = isAdmin ? highConfOverrides[item.checkOutSessionId] : undefined
+              return (
+                <tr
+                  key={item.checkOutSessionId}
+                  className={cn('hover:bg-slate-50/70', highConf && 'bg-rose-50/40 hover:bg-rose-50/70')}
+                >
+                  <td className="px-5 py-3">
+                    <VehicleCell item={item} />
                   </td>
-                )}
-                <td className="px-3 py-3">
-                  <ResultBadge item={item} showOverridden={isAdmin} />
-                </td>
-                <td className="px-5 py-3 text-right">
-                  <ViewButton item={item} state={linkState} basePath={basePath} />
-                </td>
-              </tr>
-            ))}
+                  <td className="px-3 py-3">
+                    <RenterCell item={item} />
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3 text-slate-600">{formatShortDateTime(item.checkInAt)}</td>
+                  <td className="whitespace-nowrap px-3 py-3 font-medium text-slate-900">
+                    {formatDateTime(item.checkOutAt)}
+                  </td>
+                  {isAdmin && (
+                    <td className="px-3 py-3">
+                      <StaffCell item={item} />
+                    </td>
+                  )}
+                  <td className="px-3 py-3">
+                    <ResultBadge item={item} showOverridden={isAdmin} highConfOverride={highConf} />
+                  </td>
+                  <td className="px-5 py-3 text-right">
+                    <ViewButton item={item} state={linkState} basePath={basePath} />
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
 
       <ul className="divide-y md:hidden">
-        {items.map((item) => (
-          <li key={item.checkOutSessionId} className="space-y-3 px-4 py-4">
-            <div className="flex items-start justify-between gap-3">
-              <VehicleCell item={item} />
-              <ResultBadge item={item} showOverridden={isAdmin} />
-            </div>
+        {items.map((item) => {
+          const highConf = isAdmin ? highConfOverrides[item.checkOutSessionId] : undefined
+          return (
+            <li key={item.checkOutSessionId} className={cn('space-y-3 px-4 py-4', highConf && 'bg-rose-50/40')}>
+              <div className="flex items-start justify-between gap-3">
+                <VehicleCell item={item} />
+                <ResultBadge item={item} showOverridden={isAdmin} highConfOverride={highConf} />
+              </div>
             <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[13px]">
               <span className="text-slate-500">Khách thuê</span>
               <span className="text-right text-slate-800">
@@ -101,8 +115,9 @@ export function HistoryTable({ items, historySearch, isFetching, basePath, varia
               )}
             </div>
             <ViewButton item={item} state={linkState} basePath={basePath} className="w-full" />
-          </li>
-        ))}
+            </li>
+          )
+        })}
       </ul>
     </div>
   )
@@ -162,9 +177,11 @@ interface ResultBadgeProps {
   item: InspectionHistoryItem
   /** Admin: the rejected-detection count is shown under the badge, not only in a tooltip. */
   showOverridden: boolean
+  /** Admin: set when at least one overridden detection had AI confidence >= 0.85. */
+  highConfOverride?: HighConfidenceOverrideInfo
 }
 
-function ResultBadge({ item, showOverridden }: ResultBadgeProps) {
+function ResultBadge({ item, showOverridden, highConfOverride }: ResultBadgeProps) {
   const badge = <ResultPill item={item} withTooltip={!showOverridden} />
   if (!showOverridden || item.overriddenCount === 0) return badge
   return (
@@ -173,6 +190,15 @@ function ResultBadge({ item, showOverridden }: ResultBadgeProps) {
       <span className="whitespace-nowrap text-xs font-medium text-amber-700">
         {item.overriddenCount} lỗi đã loại
       </span>
+      {highConfOverride && (
+        <span
+          title={`Nhân viên đã override ${highConfOverride.count} vết hư hại có độ tin cậy AI ≥ 85% (cao nhất ${Math.round(highConfOverride.maxConfidence * 100)}%) — Ưu tiên hậu kiểm`}
+          className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-rose-300 bg-rose-100 px-1.5 py-0.5 text-[11px] font-bold text-rose-800 shadow-xs"
+        >
+          <ShieldAlert className="h-3 w-3 shrink-0 text-rose-600" />
+          Cần hậu kiểm ({Math.round(highConfOverride.maxConfidence * 100)}%)
+        </span>
+      )}
     </span>
   )
 }

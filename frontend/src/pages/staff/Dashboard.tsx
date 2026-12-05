@@ -1,5 +1,5 @@
 import { AlertCircle, Car, CircleCheck, FileDown, RotateCw, Search, SearchX, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -11,6 +11,8 @@ import { VehicleStatusTabs } from '@/components/vehicle/VehicleStatusTabs'
 import { useVehicleCounts } from '@/hooks/useVehicleCounts'
 import { useVehicles } from '@/hooks/useVehicles'
 import { saveBlob } from '@/lib/download'
+import { getDueState } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { getErrorMessage } from '@/services/apiClient'
 import { inspectionService } from '@/services/inspectionService'
 import type { UUID, VehicleResponse, VehicleStatus } from '@/types'
@@ -162,6 +164,17 @@ interface VehicleGridProps {
 /** Radix only mounts the active tab, so each grid fetches when its tab is opened. */
 function VehicleGrid({ status, search, emptyMessage, selectedVehicleId, onSelectVehicle }: VehicleGridProps) {
   const { vehicles, isLoading, error, refetch } = useVehicles(status, search)
+  const [overdueOnly, setOverdueOnly] = useState(false)
+
+  const overdueCount = useMemo(
+    () => (status === 'RENTED' ? vehicles.filter((v) => getDueState(v.expectedReturnAt) === 'overdue').length : 0),
+    [vehicles, status],
+  )
+
+  const displayedVehicles = useMemo(
+    () => (status === 'RENTED' && overdueOnly ? vehicles.filter((v) => getDueState(v.expectedReturnAt) === 'overdue') : vehicles),
+    [vehicles, status, overdueOnly],
+  )
 
   if (isLoading) return <VehicleGridSkeleton />
 
@@ -194,15 +207,49 @@ function VehicleGrid({ status, search, emptyMessage, selectedVehicleId, onSelect
   }
 
   return (
-    <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-      {vehicles.map((vehicle) => (
-        <VehicleCard
-          key={vehicle.vehicleId}
-          vehicle={vehicle}
-          onSelect={onSelectVehicle}
-          selected={vehicle.vehicleId === selectedVehicleId}
-        />
-      ))}
+    <div className="space-y-4">
+      {status === 'RENTED' && (
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={!overdueOnly ? 'primary' : 'secondary'}
+            className="h-8 rounded-lg text-xs"
+            onClick={() => setOverdueOnly(false)}
+          >
+            Tất cả ({vehicles.length})
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={overdueOnly ? 'primary' : 'secondary'}
+            className={cn(
+              'h-8 rounded-lg text-xs',
+              overdueCount > 0 && !overdueOnly && 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100',
+            )}
+            onClick={() => setOverdueOnly(true)}
+          >
+            Quá hạn ({overdueCount})
+          </Button>
+        </div>
+      )}
+
+      {displayedVehicles.length === 0 ? (
+        <div className="py-12 text-center text-sm text-muted-foreground">
+          Không có xe nào đang quá hạn trả.
+        </div>
+      ) : (
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {displayedVehicles.map((vehicle) => (
+            <VehicleCard
+              key={vehicle.vehicleId}
+              vehicle={vehicle}
+              onSelect={onSelectVehicle}
+              selected={vehicle.vehicleId === selectedVehicleId}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }

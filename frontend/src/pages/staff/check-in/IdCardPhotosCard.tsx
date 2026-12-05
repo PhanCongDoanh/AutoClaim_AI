@@ -1,20 +1,23 @@
 import { Check, ScanFace } from 'lucide-react'
+import { useState } from 'react'
+import { InAppCameraModal } from '@/components/inspection/InAppCameraModal'
 import { PhotoCaptureBox } from '@/components/inspection/PhotoCaptureBox'
 import { ANGLE_LABELS, ID_CARD_PHOTO_KEYS } from '@/components/inspection/photoAngles'
-import type { PhotoSlot } from '@/hooks/usePhotoCapture'
+import type { CaptureOutcome, PhotoSlot } from '@/hooks/usePhotoCapture'
 import { cn } from '@/lib/utils'
 import type { AngleCode } from '@/types'
 import { CHECK_IN_CARD_CLASS, SectionCardHeader } from './SectionCardHeader'
 
 interface IdCardPhotosCardProps {
   getSlot: (key: AngleCode) => PhotoSlot
-  onCapture: (key: AngleCode, file: File) => void
+  onCapture: (key: AngleCode, file: File) => Promise<CaptureOutcome> | void
   readyCount: number
   /** Highlights missing photos after the user tried to continue. */
   showMissing: boolean
 }
 
 export function IdCardPhotosCard({ getSlot, onCapture, readyCount, showMissing }: IdCardPhotosCardProps) {
+  const [cameraAngle, setCameraAngle] = useState<AngleCode | null>(null)
   const total = ID_CARD_PHOTO_KEYS.length
   const isComplete = readyCount === total
 
@@ -44,12 +47,24 @@ export function IdCardPhotosCard({ getSlot, onCapture, readyCount, showMissing }
             label={ANGLE_LABELS[key]}
             slot={getSlot(key)}
             onSelect={(file) => onCapture(key, file)}
+            onOpenCamera={() => setCameraAngle(key)}
             placeholder={<IdCardPlaceholder side={key === 'CCCD_FRONT' ? 'front' : 'back'} />}
           />
         ))}
       </div>
       {showMissing && !isComplete && (
         <p className="px-5 pb-4 text-xs font-medium text-destructive">Vui lòng chụp đủ 2 mặt CCCD để tiếp tục.</p>
+      )}
+
+      {cameraAngle && (
+        <InAppCameraModal
+          open
+          initialAngle={cameraAngle}
+          sessionType="CHECK_IN"
+          guidedMode={false}
+          onAcceptPhoto={(angle, file) => onCapture(angle, file)}
+          onClose={() => setCameraAngle(null)}
+        />
       )}
     </div>
   )

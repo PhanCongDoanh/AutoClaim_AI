@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AngleCode, SlotValidationResult, SlotValidationStatus } from '@/types'
 import { compressImage } from '@/utils/imageCompression'
+import { applyEvidenceWatermark } from '@/utils/evidenceWatermark'
 import { inspectionService } from '@/services/inspectionService'
 import { ANGLE_LABELS } from '@/components/inspection/photoAngles'
 
@@ -25,6 +26,10 @@ export interface CapturedPhoto {
   previewUrl: string
   capturedAt: Date
   sha256?: string
+  /** SHA-256 of the raw input file before watermarking, to still catch gallery duplicates. */
+  rawSha256?: string
+  /** Origin of capture (`QR_CODE` when auto-captured from CCCD QR scan). */
+  source?: 'CAMERA' | 'QR_CODE'
 }
 
 export interface PhotoSlot {
@@ -34,6 +39,11 @@ export interface PhotoSlot {
   status: SlotValidationStatus
   validationResult: SlotValidationResult | null
   error: string | null
+}
+
+export interface CaptureOutcome {
+  status: 'VALID' | 'INVALID' | 'ERROR' | 'CANCELLED'
+  message?: string | null
 }
 
 export const EMPTY_PHOTO_SLOT: PhotoSlot = {
@@ -57,6 +67,8 @@ export interface CaptureContext {
   vehicleId?: string
   bookingId?: string
   sessionType?: 'CHECK_IN' | 'CHECK_OUT'
+  licensePlate?: string
+  source?: 'CAMERA' | 'QR_CODE'
 }
 
 /** Compresses captured photos per angle, calls AI pre-validation, and owns preview object URLs. */
@@ -87,7 +99,7 @@ export function usePhotoCapture() {
   }, [])
 
   const capture = useCallback(
-    async (key: AngleCode, file: File, context?: CaptureContext) => {
+    async (key: AngleCode, file: File, context?: CaptureContext): Promise<CaptureOutcome> => {
       // Abort any ongoing validation for this slot
       const existingCtrl = abortControllersRef.current.get(key)
       if (existingCtrl) {
@@ -108,8 +120,20 @@ export function usePhotoCapture() {
       })
 
       try {
-        const compressed = await compressImage(file, MAX_DIMENSION_PX)
-        if (latestRequestRef.current.get(key) !== requestId) return
+        const rawSha256 = await computeFileSha256(file)
+        if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
+
+        const capturedAt = new Date()
+        const angleLabel = ANGLE_LABELS[key] || key
+        const watermarked = await applyEvidenceWatermark(file, {
+          licensePlate: context?.licensePlate,
+          angleLabel,
+          capturedAt,
+        })
+        if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
+
+        const compressed = await compressImage(watermarked, MAX_DIMENSION_PX)
+        if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
 
         const extension = EXTENSION_BY_TYPE[compressed.type] ?? 'jpg'
         const renamed = new File([compressed], `${key}.${extension}`, { type: compressed.type })
@@ -120,21 +144,32 @@ export function usePhotoCapture() {
         if (previousUrl) URL.revokeObjectURL(previousUrl)
         previewUrlsRef.current.set(key, previewUrl)
 
-        const photoObj: CapturedPhoto = { file: renamed, previewUrl, capturedAt: new Date(), sha256 }
+        const photoObj: CapturedPhoto = {
+          file: renamed,
+          previewUrl,
+          capturedAt,
+          sha256,
+          rawSha256,
+          source: context?.source ?? 'CAMERA',
+        }
 
         // CCCD cards validation
         if (key === 'CCCD_FRONT' || key === 'CCCD_BACK') {
           const otherIdKey: AngleCode = key === 'CCCD_FRONT' ? 'CCCD_BACK' : 'CCCD_FRONT'
           const otherSlot = slotsRef.current[otherIdKey]
-          if (otherSlot?.photo?.sha256 && otherSlot.photo.sha256 === sha256) {
+          const isDup =
+            (otherSlot?.photo?.sha256 && otherSlot.photo.sha256 === sha256) ||
+            (otherSlot?.photo?.rawSha256 && otherSlot.photo.rawSha256 === rawSha256)
+          if (isDup) {
+            const msg = 'Ảnh CCCD mặt sau bị trùng lặp với mặt trước. Vui lòng chụp rõ hai mặt thẻ riêng biệt.'
             updateSlot(key, {
               photo: photoObj,
               isCompressing: false,
               status: 'INVALID',
-              error: 'Ảnh CCCD mặt sau bị trùng lặp với mặt trước. Vui lòng chụp rõ hai mặt thẻ riêng biệt.',
+              error: msg,
               validationResult: null,
             })
-            return
+            return { status: 'INVALID', message: msg }
           }
 
           updateSlot(key, {
@@ -144,24 +179,29 @@ export function usePhotoCapture() {
             error: null,
             validationResult: null,
           })
-          return
+          return { status: 'VALID' }
         }
 
         // Vehicle angles: Check client-side duplicate across all other slots that are VALID
         const duplicateEntry = Object.entries(slotsRef.current).find(
-          ([k, s]) => k !== key && s?.status === 'VALID' && s?.photo?.sha256 && s.photo.sha256 === sha256,
+          ([k, s]) =>
+            k !== key &&
+            s?.status === 'VALID' &&
+            ((s?.photo?.sha256 && s.photo.sha256 === sha256) ||
+              (s?.photo?.rawSha256 && s.photo.rawSha256 === rawSha256)),
         )
         if (duplicateEntry) {
           const dupKey = duplicateEntry[0] as AngleCode
           const dupName = ANGLE_LABELS[dupKey] || dupKey
+          const msg = `Ảnh này đã được sử dụng tại ${dupName}. Vui lòng chụp ảnh khác.`
           updateSlot(key, {
             photo: photoObj,
             isCompressing: false,
             status: 'INVALID',
-            error: `Ảnh này đã được sử dụng tại ${dupName}. Vui lòng chụp ảnh khác.`,
+            error: msg,
             validationResult: null,
           })
-          return
+          return { status: 'INVALID', message: msg }
         }
 
         // Vehicle angles (ANGLE_1..ANGLE_8): Call backend pre-validation API
@@ -189,7 +229,7 @@ export function usePhotoCapture() {
             abortController.signal,
           )
 
-          if (latestRequestRef.current.get(key) !== requestId) return
+          if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
 
           if (result.valid) {
             updateSlot(key, {
@@ -199,34 +239,41 @@ export function usePhotoCapture() {
               validationResult: result,
               error: null,
             })
+            return { status: 'VALID', message: result.message }
           } else {
+            const msg = result.message || 'Ảnh không đạt chuẩn kiểm định góc chụp.'
             updateSlot(key, {
               photo: photoObj,
               isCompressing: false,
               status: 'INVALID',
               validationResult: result,
-              error: result.message || 'Ảnh không đạt chuẩn kiểm định góc chụp.',
+              error: msg,
             })
+            return { status: 'INVALID', message: msg }
           }
         } catch (err: unknown) {
-          if (latestRequestRef.current.get(key) !== requestId) return
+          if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
           const anyErr = err as { name?: string; response?: { data?: { message?: string } } }
-          if (anyErr?.name === 'CanceledError' || anyErr?.name === 'AbortError') return
+          if (anyErr?.name === 'CanceledError' || anyErr?.name === 'AbortError') return { status: 'CANCELLED' }
+          const msg = anyErr?.response?.data?.message || 'Không thể kiểm tra ảnh. Vui lòng thử lại.'
           updateSlot(key, {
             photo: photoObj,
             isCompressing: false,
             status: 'ERROR',
             validationResult: null,
-            error: anyErr?.response?.data?.message || 'Không thể kiểm tra ảnh. Vui lòng thử lại.',
+            error: msg,
           })
+          return { status: 'ERROR', message: msg }
         }
       } catch {
-        if (latestRequestRef.current.get(key) !== requestId) return
+        if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
+        const msg = 'Không thể kiểm tra ảnh. Vui lòng thử lại.'
         updateSlot(key, {
           isCompressing: false,
           status: 'ERROR',
-          error: 'Không thể kiểm tra ảnh. Vui lòng thử lại.',
+          error: msg,
         })
+        return { status: 'ERROR', message: msg }
       }
     },
     [updateSlot],
