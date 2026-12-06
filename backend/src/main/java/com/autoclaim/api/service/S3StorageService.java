@@ -68,6 +68,7 @@ public class S3StorageService {
                 .bucket(bucketName)
                 .key(key)
                 .contentType(contentType)
+                .cacheControl("public, max-age=86400")
                 .build();
 
         try (InputStream in = file.getInputStream()) {
@@ -93,6 +94,7 @@ public class S3StorageService {
                 .bucket(bucketName)
                 .key(key)
                 .contentType(StringUtils.hasText(contentType) ? contentType : "image/jpeg")
+                .cacheControl("public, max-age=86400")
                 .build();
         try {
             s3Client.putObject(request, RequestBody.fromBytes(data));
@@ -146,6 +148,12 @@ public class S3StorageService {
             s3Client.deleteObject(DeleteObjectRequest.builder().bucket(bucketName).key(key).build());
         } catch (SdkException ex) {
             log.warn("Failed to delete orphaned object '{}' from bucket '{}': {}", key, bucketName, ex.getMessage());
+        }
+    }
+
+    public void deleteOnRollback(String url) {
+        if (StringUtils.hasText(url)) {
+            deleteOnRollback(List.of(url));
         }
     }
 

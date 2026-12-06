@@ -11,21 +11,35 @@ function formatDdMmYyyy(raw: string): string {
 }
 
 /**
- * Parses the Vietnam chip-based CCCD QR payload (`parts = qrText.split('|')`),
- * extracting strictly the 3 core fields:
- * 1. `cccdNumber = parts[0]?.trim()`
- * 2. `fullName = parts[2]?.trim()`
- * 3. `dob` formatted from `parts[3]` (`ddMMyyyy` -> `dd/MM/yyyy`)
+ * Parses Vietnam chip-based CCCD QR payloads (`parts = qrText.split('|')`).
+ * Supports both the standard 7-field format:
+ *   `CCCD_12|Old_CMND|Full_Name|ddMMyyyy|Gender|Address|Issue_Date`
+ * and 6-field variants (with or without empty old CMND slot).
+ * Requires `parts[0]` to be strictly 12 digits (`^\d{12}$`) and a valid full name.
  */
 export function parseCccdQrPayload(raw: string): ParsedCccdInfo | null {
-  const parts = raw.trim().split('|')
-  if (parts.length < 4) return null
+  const cleaned = raw.trim()
+  if (!cleaned.includes('|')) return null
 
-  const cccdNumber = parts[0]?.trim() ?? ''
-  const fullName = parts[2]?.trim() ?? ''
-  const dobRaw = parts[3]?.trim() ?? ''
+  const parts = cleaned.split('|').map((part) => part.trim())
+  if (parts.length < 6) return null
 
-  if (!/^\d{9,12}$/.test(cccdNumber) || fullName.length < 2) {
+  const cccdNumber = parts[0] ?? ''
+  if (!/^\d{12}$/.test(cccdNumber)) {
+    return null
+  }
+
+  let fullName = parts[2] ?? ''
+  let dobRaw = parts[3] ?? ''
+
+  // Handle 6-field variant where the old CMND slot was omitted completely:
+  // `CCCD_12|Full_Name|ddMMyyyy|Gender|Address|Issue_Date`
+  if ((!fullName || /^\d{8}$/.test(fullName)) && parts[1] && /[^\d]/.test(parts[1])) {
+    fullName = parts[1]
+    dobRaw = parts[2] ?? ''
+  }
+
+  if (fullName.length < 2) {
     return null
   }
 

@@ -15,11 +15,17 @@ import {
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { ANGLE_LABELS, DEMO_ANGLE_IMAGES, VEHICLE_PHOTO_KEYS } from '@/components/inspection/photoAngles'
 import type { CaptureOutcome, PhotoSlot } from '@/hooks/usePhotoCapture'
 import { isSlotReady } from '@/hooks/usePhotoCapture'
 import { cn } from '@/lib/utils'
 import type { AngleCode } from '@/types'
+import {
+  acquireCameraStream,
+  stopStreamTracks,
+  type CameraDeviceOption,
+} from '@/utils/cameraStream'
 import { analyzeCanvasQuality, type ClientPrecheckResult } from '@/utils/imagePrecheck'
 
 interface TorchCapabilities extends MediaTrackCapabilities {
@@ -34,6 +40,10 @@ export interface InAppCameraModalProps {
   open: boolean
   initialAngle: AngleCode
   sessionType: 'CHECK_IN' | 'CHECK_OUT'
+  /** Optional override title (e.g. "Ảnh đại diện xe" when capturing a vehicle avatar). */
+  customTitle?: string
+  /** Hide the SVG/ID-card guide overlay (used for vehicle avatar capture). */
+  hideGuideOverlay?: boolean
   /** Enables Guided Auto-Advance across the 8 vehicle angles. */
   guidedMode?: boolean
   /** Lookup current slot state (needed in guided mode to find the next incomplete angle). */
@@ -77,10 +87,14 @@ function findNextIncompleteAngle(
   return null
 }
 
+const WEBKIT_PLAYSINLINE_ATTR = { 'webkit-playsinline': 'true' } as Record<string, string>
+
 export function InAppCameraModal({
   open,
   initialAngle,
   sessionType,
+  customTitle,
+  hideGuideOverlay = false,
   guidedMode = false,
   getSlot,
   referenceUrls,
@@ -89,6 +103,8 @@ export function InAppCameraModal({
 }: InAppCameraModalProps) {
   const [activeAngle, setActiveAngle] = useState<AngleCode>(initialAngle)
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment')
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
+  const [availableDevices, setAvailableDevices] = useState<CameraDeviceOption[]>([])
   const [torchSupported, setTorchSupported] = useState(false)
   const [torchOn, setTorchOn] = useState(false)
   const [showGhostOverlay, setShowGhostOverlay] = useState(true)
@@ -97,43 +113,45 @@ export function InAppCameraModal({
 
   const [cameraError, setCameraError] = useState<string | null>(null)
   const [isCameraReady, setIsCameraReady] = useState(false)
+  const [isTrackLive, setIsTrackLive] = useState(true)
   const [preview, setPreview] = useState<CapturedPreview | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null)
 
+  // Callback ref state ensures stream attaches strictly AFTER <video> is mounted in DOM
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const galleryInputRef = useRef<HTMLInputElement | null>(null)
+  const systemCameraInputRef = useRef<HTMLInputElement | null>(null)
+
+  const handleVideoRef = useCallback((node: HTMLVideoElement | null) => {
+    videoRef.current = node
+    setVideoEl(node)
+  }, [])
 
   const stopMediaTracks = useCallback(() => {
-    const stream = streamRef.current
-    if (stream) {
-      stream.getTracks().forEach((track) => {
-        try {
-          track.stop()
-        } catch {
-          // Ignore track stop errors
-        }
-      })
-      streamRef.current = null
-    }
+    stopStreamTracks(streamRef.current)
+    streamRef.current = null
     if (videoRef.current) {
       videoRef.current.srcObject = null
     }
   }, [])
 
-  // Manage camera stream lifecycle
+  // Manage camera stream lifecycle once modal & <video> element are mounted
   useEffect(() => {
-    if (!open || preview) {
+    if (!open || preview || !videoEl) {
       stopMediaTracks()
       return
     }
 
-    let cancelled = false
+    const abortController = new AbortController()
+    let activeTrack: MediaStreamTrack | null = null
 
-    async function startCamera() {
+    async function startCamera(targetVideo: HTMLVideoElement) {
       setCameraError(null)
       setIsCameraReady(false)
+      setIsTrackLive(true)
       setTorchOn(false)
       setTorchSupported(false)
 
@@ -143,63 +161,87 @@ export function InAppCameraModal({
         typeof navigator.mediaDevices.getUserMedia === 'function'
 
       if (!hasGetUserMedia) {
-        setCameraError('Trình duyệt không hỗ trợ mở camera trực tiếp. Bạn có thể chọn ảnh từ thư viện.')
+        setIsTrackLive(false)
+        setCameraError('Trình duyệt không hỗ trợ mở camera trực tiếp. Hãy dùng camera hệ thống hoặc chọn ảnh từ thư viện.')
         return
       }
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: facingMode },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-          },
-          audio: false,
+        const result = await acquireCameraStream({
+          video: targetVideo,
+          facingMode,
+          deviceId: selectedDeviceId,
+          signal: abortController.signal,
         })
 
-        if (cancelled) {
-          stream.getTracks().forEach((track) => track.stop())
+        if (abortController.signal.aborted) {
+          stopStreamTracks(result.stream)
           return
         }
 
-        streamRef.current = stream
-        const videoTrack = stream.getVideoTracks()[0]
+        streamRef.current = result.stream
+        setAvailableDevices(result.devices)
+
+        const videoTrack = result.stream.getVideoTracks()[0]
+        activeTrack = videoTrack ?? null
+
+        if (videoTrack) {
+          videoTrack.onended = () => {
+            if (!abortController.signal.aborted) {
+              setIsTrackLive(false)
+              setIsCameraReady(false)
+              setCameraError('Luồng camera đã bị ngắt. Bạn có thể chuyển ngay sang camera hệ thống để chụp.')
+            }
+          }
+        }
+
+        if (!result.isLive || videoTrack?.readyState !== 'live' || !result.hasFrame) {
+          setIsTrackLive(false)
+          setIsCameraReady(false)
+          setCameraError(
+            'Camera không trả về hình ảnh trực tiếp (luồng video chưa sẵn sàng). Vui lòng chuyển sang camera hệ thống.',
+          )
+          return
+        }
+
         if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
-          const caps = videoTrack.getCapabilities() as TorchCapabilities
-          setTorchSupported(Boolean(caps.torch))
+          try {
+            const caps = videoTrack.getCapabilities() as TorchCapabilities
+            setTorchSupported(Boolean(caps.torch))
+          } catch {
+            setTorchSupported(false)
+          }
         } else {
           setTorchSupported(false)
         }
 
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream
-          await videoRef.current.play().catch(() => {
-            // Autoplay with muted+playsInline may still reject on rare browsers
-          })
-          if (!cancelled) {
-            setIsCameraReady(true)
-          }
-        }
+        setIsTrackLive(true)
+        setIsCameraReady(true)
       } catch (err: unknown) {
-        if (cancelled) return
+        if (abortController.signal.aborted) return
         const domErr = err as { name?: string }
+        if (domErr?.name === 'AbortError') return
+        setIsTrackLive(false)
         if (domErr?.name === 'NotAllowedError' || domErr?.name === 'PermissionDeniedError') {
-          setCameraError('Bạn đã từ chối quyền truy cập camera. Hãy cấp quyền hoặc chọn ảnh từ thư viện.')
+          setCameraError('Bạn đã từ chối quyền truy cập camera. Hãy cấp quyền hoặc chuyển sang camera hệ thống.')
         } else if (domErr?.name === 'NotFoundError' || domErr?.name === 'DevicesNotFoundError') {
-          setCameraError('Không tìm thấy camera trên thiết bị. Bạn có thể chọn ảnh từ thư viện.')
+          setCameraError('Không tìm thấy camera trên thiết bị. Bạn có thể chọn ảnh từ thư viện hoặc camera hệ thống.')
         } else {
-          setCameraError('Không thể khởi động camera. Bạn có thể thử lại hoặc chọn ảnh từ thư viện.')
+          setCameraError('Không thể khởi động camera trực tiếp. Hãy chuyển sang camera hệ thống hoặc chọn ảnh từ thư viện.')
         }
       }
     }
 
-    void startCamera()
+    void startCamera(videoEl)
 
     return () => {
-      cancelled = true
+      abortController.abort()
+      if (activeTrack) {
+        activeTrack.onended = null
+      }
       stopMediaTracks()
     }
-  }, [open, facingMode, preview, stopMediaTracks])
+  }, [open, facingMode, selectedDeviceId, preview, videoEl, stopMediaTracks])
 
   // Ensure tracks stop on unmount
   useEffect(() => {
@@ -240,6 +282,19 @@ export function InAppCameraModal({
     onClose()
   }, [clearPreview, isSubmitting, onClose, stopMediaTracks])
 
+  const handleSwitchCamera = useCallback(() => {
+    if (availableDevices.length > 1) {
+      const currentTrackDeviceId =
+        streamRef.current?.getVideoTracks()[0]?.getSettings?.().deviceId ?? selectedDeviceId
+      const currentIdx = availableDevices.findIndex((d) => d.deviceId === currentTrackDeviceId)
+      const nextIdx = (currentIdx + 1) % availableDevices.length
+      setSelectedDeviceId(availableDevices[nextIdx].deviceId)
+    } else {
+      setSelectedDeviceId(null)
+      setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))
+    }
+  }, [availableDevices, selectedDeviceId])
+
   const handleToggleTorch = useCallback(async () => {
     const stream = streamRef.current
     const track = stream?.getVideoTracks()[0]
@@ -257,7 +312,12 @@ export function InAppCameraModal({
 
   const handleCaptureFrame = useCallback(async () => {
     const video = videoRef.current
-    if (!video || !isCameraReady || video.videoWidth === 0 || video.videoHeight === 0) return
+    const track = streamRef.current?.getVideoTracks()[0]
+    if (!video || !isCameraReady || track?.readyState !== 'live' || video.videoWidth === 0 || video.videoHeight === 0) {
+      setIsTrackLive(false)
+      setCameraError('Luồng camera chưa sẵn sàng. Hãy thử lại hoặc dùng camera hệ thống.')
+      return
+    }
 
     setFeedback(null)
     const canvas = document.createElement('canvas')
@@ -267,7 +327,7 @@ export function InAppCameraModal({
     if (!ctx) return
 
     // Mirror selfie preview if using front camera
-    if (facingMode === 'user') {
+    if (facingMode === 'user' && !selectedDeviceId) {
       ctx.translate(canvas.width, 0)
       ctx.scale(-1, 1)
     }
@@ -290,64 +350,60 @@ export function InAppCameraModal({
       if (prev) URL.revokeObjectURL(prev.objectUrl)
       return { file, objectUrl, precheck }
     })
-  }, [activeAngle, facingMode, isCameraReady])
+  }, [activeAngle, facingMode, isCameraReady, selectedDeviceId])
 
-  const handleGalleryPick = useCallback(
-    async (e: ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0]
-      e.target.value = ''
-      if (!file) return
+  const handleGalleryPick = useCallback(async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
 
-      setFeedback(null)
-      // Run fast client-side precheck on gallery image too so preview UX is consistent
-      const objectUrl = URL.createObjectURL(file)
-      try {
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image()
-          el.onload = () => resolve(el)
-          el.onerror = reject
-          el.src = objectUrl
-        })
-        const canvas = document.createElement('canvas')
-        canvas.width = img.naturalWidth || img.width
-        canvas.height = img.naturalHeight || img.height
-        const ctx = canvas.getContext('2d')
-        let precheck: ClientPrecheckResult = {
-          hasWarning: false,
-          warnings: [],
-          message: null,
-          brightness: 128,
-          blurScore: 100,
-          durationMs: 0,
-        }
-        if (ctx && canvas.width > 0 && canvas.height > 0) {
-          ctx.drawImage(img, 0, 0)
-          precheck = analyzeCanvasQuality(canvas)
-        }
-        setPreview((prev) => {
-          if (prev) URL.revokeObjectURL(prev.objectUrl)
-          return { file, objectUrl, precheck }
-        })
-      } catch {
-        setPreview((prev) => {
-          if (prev) URL.revokeObjectURL(prev.objectUrl)
-          return {
-            file,
-            objectUrl,
-            precheck: {
-              hasWarning: false,
-              warnings: [],
-              message: null,
-              brightness: 128,
-              blurScore: 100,
-              durationMs: 0,
-            },
-          }
-        })
+    setFeedback(null)
+    const objectUrl = URL.createObjectURL(file)
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image()
+        el.onload = () => resolve(el)
+        el.onerror = reject
+        el.src = objectUrl
+      })
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth || img.width
+      canvas.height = img.naturalHeight || img.height
+      const ctx = canvas.getContext('2d')
+      let precheck: ClientPrecheckResult = {
+        hasWarning: false,
+        warnings: [],
+        message: null,
+        brightness: 128,
+        blurScore: 100,
+        durationMs: 0,
       }
-    },
-    [],
-  )
+      if (ctx && canvas.width > 0 && canvas.height > 0) {
+        ctx.drawImage(img, 0, 0)
+        precheck = analyzeCanvasQuality(canvas)
+      }
+      setPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev.objectUrl)
+        return { file, objectUrl, precheck }
+      })
+    } catch {
+      setPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev.objectUrl)
+        return {
+          file,
+          objectUrl,
+          precheck: {
+            hasWarning: false,
+            warnings: [],
+            message: null,
+            brightness: 128,
+            blurScore: 100,
+            durationMs: 0,
+          },
+        }
+      })
+    }
+  }, [])
 
   const handleConfirmPreview = useCallback(async () => {
     if (!preview || isSubmitting) return
@@ -387,7 +443,7 @@ export function InAppCameraModal({
         return
       }
 
-      // INVALID or ERROR -> stay on current angle, return to live camera with AI feedback
+      // INVALID or ERROR -> stay on current angle, return to live camera with feedback
       clearPreview()
       setFeedback({
         type: 'error',
@@ -402,28 +458,49 @@ export function InAppCameraModal({
       })
       setIsSubmitting(false)
     }
-  }, [activeAngle, autoAdvance, clearPreview, getSlot, guidedMode, isSubmitting, onAcceptPhoto, onClose, preview, stopMediaTracks])
+  }, [
+    activeAngle,
+    autoAdvance,
+    clearPreview,
+    getSlot,
+    guidedMode,
+    isSubmitting,
+    onAcceptPhoto,
+    onClose,
+    preview,
+    stopMediaTracks,
+  ])
 
-  if (!open) return null
+  if (!open || typeof document === 'undefined') return null
 
   const isDoc = isIdCardAngle(activeAngle)
-  const angleNum = getAngleOrderNumber(activeAngle)
-  const angleLabel = ANGLE_LABELS[activeAngle]
-  const demoSvgUrl = DEMO_ANGLE_IMAGES[activeAngle]
-  const ghostUrl = sessionType === 'CHECK_OUT' ? referenceUrls?.[activeAngle] : undefined
+  const angleNum = hideGuideOverlay ? null : getAngleOrderNumber(activeAngle)
+  const angleLabel = customTitle ?? ANGLE_LABELS[activeAngle]
+  const demoSvgUrl = hideGuideOverlay ? undefined : DEMO_ANGLE_IMAGES[activeAngle]
+  const ghostUrl = !hideGuideOverlay && sessionType === 'CHECK_OUT' ? referenceUrls?.[activeAngle] : undefined
+  const showFallbackWarning = Boolean(cameraError) || !isTrackLive
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`Camera chụp ${angleLabel}`}
-      className="fixed inset-0 z-50 flex flex-col bg-slate-950 text-white select-none"
+      className="fixed inset-0 z-[9999] flex h-[100dvh] w-full flex-col bg-black/90 text-white select-none"
     >
-      {/* Hidden gallery fallback input (no capture attribute so users can pick existing photos) */}
+      {/* Hidden gallery input */}
       <input
         ref={galleryInputRef}
         type="file"
         accept="image/*"
+        hidden
+        onChange={handleGalleryPick}
+      />
+      {/* Hidden native system camera fallback input */}
+      <input
+        ref={systemCameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
         hidden
         onChange={handleGalleryPick}
       />
@@ -450,18 +527,20 @@ export function InAppCameraModal({
               <h2 className="truncate text-sm font-bold sm:text-base">{angleLabel}</h2>
             </div>
             <p className="truncate text-[11px] text-slate-300">
-              {isDoc
-                ? 'Chụp giấy tờ tùy thân'
-                : sessionType === 'CHECK_OUT'
-                  ? 'Căn trùng góc với bóng mờ lúc giao xe'
-                  : 'Căn thân xe nằm gọn trong đường viền hướng dẫn'}
+              {hideGuideOverlay
+                ? 'Chụp ảnh rõ nét, đủ sáng'
+                : isDoc
+                  ? 'Chụp giấy tờ tùy thân nằm ngang'
+                  : sessionType === 'CHECK_OUT'
+                    ? 'Căn trùng góc với bóng mờ lúc giao xe'
+                    : 'Căn thân xe nằm gọn trong đường viền hướng dẫn'}
             </p>
           </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
           {/* Ghost overlay toggle (Check-out) */}
-          {!isDoc && sessionType === 'CHECK_OUT' && ghostUrl && !preview && (
+          {!isDoc && !hideGuideOverlay && sessionType === 'CHECK_OUT' && ghostUrl && !preview && (
             <button
               type="button"
               onClick={() => setShowGhostOverlay((v) => !v)}
@@ -479,7 +558,7 @@ export function InAppCameraModal({
           )}
 
           {/* SVG guide toggle (Check-in) */}
-          {!isDoc && sessionType === 'CHECK_IN' && demoSvgUrl && !preview && (
+          {!isDoc && !hideGuideOverlay && sessionType === 'CHECK_IN' && demoSvgUrl && !preview && (
             <button
               type="button"
               onClick={() => setShowGuideOverlay((v) => !v)}
@@ -514,7 +593,7 @@ export function InAppCameraModal({
       </div>
 
       {/* Guided Auto-Advance Strip (8 vehicle angles) */}
-      {guidedMode && !isDoc && (
+      {guidedMode && !isDoc && !hideGuideOverlay && (
         <div className="relative z-20 flex items-center justify-between gap-3 border-y border-white/10 bg-black/55 px-4 py-2 text-xs backdrop-blur-md">
           <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-100">
             <input
@@ -567,46 +646,59 @@ export function InAppCameraModal({
             alt={`Xem trước ${angleLabel}`}
             className="h-full w-full object-contain"
           />
-        ) : cameraError ? (
+        ) : showFallbackWarning ? (
           <div className="mx-auto flex max-w-md flex-col items-center gap-4 px-6 text-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10 text-amber-400">
-              <Camera className="h-8 w-8" />
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400 ring-1 ring-amber-400/30">
+              <AlertTriangle className="h-8 w-8" />
             </div>
             <div className="space-y-1.5">
-              <p className="text-base font-semibold text-white">Không thể mở camera trực tiếp</p>
-              <p className="text-sm leading-relaxed text-slate-300">{cameraError}</p>
+              <p className="text-base font-semibold text-white">Camera trực tiếp chưa sẵn sàng</p>
+              <p className="text-sm leading-relaxed text-slate-300">
+                {cameraError || 'Luồng camera không hoạt động. Hãy chuyển sang camera hệ thống để chụp.'}
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={() => galleryInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-brand-500"
-            >
-              <ImagePlus className="h-4 w-4" />
-              Chọn ảnh từ thư viện
-            </button>
+            <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                onClick={() => systemCameraInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-600 px-5 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-brand-500"
+              >
+                <Camera className="h-4 w-4" />
+                Mở camera hệ thống
+              </button>
+              <button
+                type="button"
+                onClick={() => galleryInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/20"
+              >
+                <ImagePlus className="h-4 w-4" />
+                Chọn từ thư viện
+              </button>
+            </div>
           </div>
         ) : (
           <>
             <video
-              ref={videoRef}
+              ref={handleVideoRef}
               autoPlay
               playsInline
               muted
+              {...WEBKIT_PLAYSINLINE_ATTR}
               className={cn(
                 'h-full w-full object-cover',
-                facingMode === 'user' && '-scale-x-100',
+                facingMode === 'user' && !selectedDeviceId && '-scale-x-100',
               )}
             />
 
             {!isCameraReady && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/70">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/75">
                 <Loader2 className="h-8 w-8 animate-spin text-brand-400" />
                 <span className="text-xs font-medium text-slate-200">Đang khởi động camera…</span>
               </div>
             )}
 
             {/* SMART OVERLAYS */}
-            {isCameraReady && isDoc && (
+            {isCameraReady && isDoc && !hideGuideOverlay && (
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-6">
                 <div
                   className="relative w-full max-w-[440px] aspect-[85.6/54] rounded-2xl border-2 border-white/95"
@@ -619,13 +711,13 @@ export function InAppCameraModal({
                   <span className="absolute -bottom-0.5 -right-0.5 h-6 w-6 rounded-br-2xl border-b-4 border-r-4 border-brand-400" />
                 </div>
                 <p className="relative z-10 mt-5 rounded-full bg-black/70 px-4 py-1.5 text-center text-xs font-medium text-white backdrop-blur-sm">
-                  Đặt thẻ CCCD nằm gọn trong khung, tránh lóa sáng
+                  Đặt thẻ CCCD nằm ngang gọn trong khung, tránh lóa sáng
                 </p>
               </div>
             )}
 
             {/* Check-in Vehicle SVG Guide Overlay */}
-            {isCameraReady && !isDoc && sessionType === 'CHECK_IN' && demoSvgUrl && showGuideOverlay && (
+            {isCameraReady && !isDoc && !hideGuideOverlay && sessionType === 'CHECK_IN' && demoSvgUrl && showGuideOverlay && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 sm:p-10">
                 <div className="relative flex h-full max-h-[72%] w-full max-w-[82%] items-center justify-center rounded-2xl border border-dashed border-white/40">
                   <img
@@ -641,7 +733,7 @@ export function InAppCameraModal({
             )}
 
             {/* Check-out Ghost Reference Overlay (opacity 0.25) */}
-            {isCameraReady && !isDoc && sessionType === 'CHECK_OUT' && ghostUrl && showGhostOverlay && (
+            {isCameraReady && !isDoc && !hideGuideOverlay && sessionType === 'CHECK_OUT' && ghostUrl && showGhostOverlay && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <img
                   src={ghostUrl}
@@ -689,7 +781,7 @@ export function InAppCameraModal({
           </div>
         )}
 
-        {/* AI Feedback Banner (Error on current angle or Success auto-advance) */}
+        {/* AI / Validation Feedback Banner */}
         {feedback && !preview && !isSubmitting && (
           <div
             className={cn(
@@ -718,7 +810,7 @@ export function InAppCameraModal({
       </div>
 
       {/* Bottom Controls Bar */}
-      <div className="relative z-20 bg-slate-950/95 px-4 pb-6 pt-4 sm:px-8">
+      <div className="relative z-20 shrink-0 bg-slate-950/95 px-4 pt-4 pb-[env(safe-area-inset-bottom,16px)] sm:px-8">
         {preview ? (
           <div className="mx-auto flex max-w-md items-center justify-center gap-3">
             <button
@@ -758,7 +850,7 @@ export function InAppCameraModal({
             {/* Big Shutter Button */}
             <button
               type="button"
-              disabled={!isCameraReady || Boolean(cameraError) || isSubmitting}
+              disabled={!isCameraReady || showFallbackWarning || isSubmitting}
               onClick={handleCaptureFrame}
               aria-label={`Chụp ${angleLabel}`}
               className="group relative flex h-[74px] w-[74px] items-center justify-center rounded-full border-4 border-white bg-white/20 p-1.5 shadow-xl transition active:scale-95 disabled:opacity-40"
@@ -766,11 +858,11 @@ export function InAppCameraModal({
               <span className="h-full w-full rounded-full bg-white transition group-hover:bg-slate-100" />
             </button>
 
-            {/* Flip Camera Button */}
+            {/* Flip / Switch Camera Button */}
             <button
               type="button"
-              disabled={Boolean(cameraError) || isSubmitting}
-              onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
+              disabled={showFallbackWarning || isSubmitting}
+              onClick={handleSwitchCamera}
               className="flex flex-col items-center gap-1 rounded-xl px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/10 disabled:opacity-40"
             >
               <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15">
@@ -781,6 +873,7 @@ export function InAppCameraModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

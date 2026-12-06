@@ -19,8 +19,11 @@ function readStoredToken(): string | undefined {
   return undefined
 }
 
+const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim()
+const normalizedBaseUrl = rawBaseUrl ? rawBaseUrl.replace(/\/+$/, '') : '/api'
+
 export const axiosInstance = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL ?? '/api',
+  baseURL: normalizedBaseUrl,
   timeout: 60_000,
 })
 

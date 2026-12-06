@@ -4,13 +4,126 @@ import { compressImage } from '@/utils/imageCompression'
 import { applyEvidenceWatermark } from '@/utils/evidenceWatermark'
 import { inspectionService } from '@/services/inspectionService'
 import { ANGLE_LABELS } from '@/components/inspection/photoAngles'
+import type { ParsedCccdInfo } from '@/utils/cccdQrParser'
+import {
+  CCCD_BACK_INVALID_MESSAGE,
+  CCCD_FRONT_INVALID_MESSAGE,
+  validateCccdImage,
+  type CccdValidationResult,
+} from '@/utils/cccdValidator'
 
 const MAX_DIMENSION_PX = 1280
+const STEP_TIMEOUT_MS = 4000
+const OCR_TIMEOUT_MS = 8000
+const DIRECT_FALLBACK_MAX_BYTES = 5 * 1024 * 1024
 
 const EXTENSION_BY_TYPE: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true
+        resolve(fallback)
+      }
+    }, timeoutMs)
+
+    promise
+      .then((value) => {
+        if (!settled) {
+          settled = true
+          window.clearTimeout(timer)
+          resolve(value)
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true
+          window.clearTimeout(timer)
+          resolve(fallback)
+        }
+      })
+  })
+}
+
+/**
+ * Normalizes `.jfif` or unknown/empty MIME image files into standard `image/jpeg`
+ * using HTMLImageElement + Canvas.toBlob('image/jpeg', 0.9) so browser-image-compression
+ * and backend upload never hang or reject `.jfif` uploads.
+ */
+async function normalizeImageFile(file: File): Promise<File> {
+  const lowerName = file.name.toLowerCase()
+  const needsConversion =
+    !file.type ||
+    file.type === 'image/jfif' ||
+    file.type === 'application/octet-stream' ||
+    lowerName.endsWith('.jfif')
+
+  if (!needsConversion) return file
+
+  const converted = await withTimeout<File | null>(
+    new Promise<File | null>((resolve) => {
+      const url = URL.createObjectURL(file)
+      const img = new Image()
+      img.onload = () => {
+        try {
+          const natW = img.naturalWidth || img.width
+          const natH = img.naturalHeight || img.height
+          if (natW <= 0 || natH <= 0) {
+            URL.revokeObjectURL(url)
+            resolve(null)
+            return
+          }
+          const scale = Math.min(1, 2000 / Math.max(natW, natH))
+          const canvas = document.createElement('canvas')
+          canvas.width = Math.max(1, Math.round(natW * scale))
+          canvas.height = Math.max(1, Math.round(natH * scale))
+          const ctx = canvas.getContext('2d')
+          if (!ctx) {
+            URL.revokeObjectURL(url)
+            resolve(null)
+            return
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+          URL.revokeObjectURL(url)
+          canvas.toBlob(
+            (blob) => {
+              if (!blob) {
+                resolve(null)
+                return
+              }
+              const baseName = file.name.replace(/\.[^.]+$/, '') || 'photo'
+              resolve(
+                new File([blob], `${baseName}.jpg`, {
+                  type: 'image/jpeg',
+                  lastModified: Date.now(),
+                }),
+              )
+            },
+            'image/jpeg',
+            0.9,
+          )
+        } catch {
+          URL.revokeObjectURL(url)
+          resolve(null)
+        }
+      }
+      img.onerror = () => {
+        URL.revokeObjectURL(url)
+        resolve(null)
+      }
+      img.src = url
+    }),
+    STEP_TIMEOUT_MS,
+    null,
+  )
+
+  return converted ?? file
 }
 
 async function computeFileSha256(file: File): Promise<string> {
@@ -39,11 +152,17 @@ export interface PhotoSlot {
   status: SlotValidationStatus
   validationResult: SlotValidationResult | null
   error: string | null
+  /** Non-blocking soft warning (e.g. QR not detected on CCCD_FRONT). */
+  warning?: string | null
 }
 
 export interface CaptureOutcome {
   status: 'VALID' | 'INVALID' | 'ERROR' | 'CANCELLED'
   message?: string | null
+  warning?: string | null
+  qrInfo?: ParsedCccdInfo | null
+  /** Decoded CCCD QR info returned when `CCCD_FRONT` contains a valid chip QR code. */
+  cccdData?: ParsedCccdInfo | null
 }
 
 export const EMPTY_PHOTO_SLOT: PhotoSlot = {
@@ -52,6 +171,7 @@ export const EMPTY_PHOTO_SLOT: PhotoSlot = {
   status: 'EMPTY',
   validationResult: null,
   error: null,
+  warning: null,
 }
 
 export function isSlotReady(slot: PhotoSlot | undefined, isIdCard = false): boolean {
@@ -69,6 +189,7 @@ export interface CaptureContext {
   sessionType?: 'CHECK_IN' | 'CHECK_OUT'
   licensePlate?: string
   source?: 'CAMERA' | 'QR_CODE'
+  onCccdQrDecoded?: (info: ParsedCccdInfo) => void
 }
 
 /** Compresses captured photos per angle, calls AI pre-validation, and owns preview object URLs. */
@@ -116,27 +237,101 @@ export function usePhotoCapture() {
         isCompressing: true,
         status: 'VALIDATING',
         error: null,
+        warning: null,
         validationResult: null,
       })
 
-      try {
-        const rawSha256 = await computeFileSha256(file)
-        if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
+      let finalized = false
 
+      try {
+        // 1. Normalize `.jfif` or empty MIME type to standard `image/jpeg`
+        const normalizedFile = await normalizeImageFile(file)
+        if (latestRequestRef.current.get(key) !== requestId) {
+          finalized = true
+          return { status: 'CANCELLED' }
+        }
+
+        // 2. CCCD validation (zxing-wasm QR + Tesseract OCR) with 8000ms Promise.race timeout
+        let decodedQrInfo: ParsedCccdInfo | null = null
+        let cccdSoftWarning: string | null = null
+        if (key === 'CCCD_FRONT' || key === 'CCCD_BACK') {
+          if (context?.source !== 'QR_CODE') {
+            const defaultRejectMsg =
+              key === 'CCCD_FRONT' ? CCCD_FRONT_INVALID_MESSAGE : CCCD_BACK_INVALID_MESSAGE
+            const timeoutFallback: CccdValidationResult = {
+              valid: false,
+              message: defaultRejectMsg,
+              warning: null,
+              qrInfo: null,
+              qrVerified: false,
+            }
+            const cccdCheck = await withTimeout(
+              validateCccdImage(normalizedFile, key),
+              OCR_TIMEOUT_MS,
+              timeoutFallback,
+            )
+            if (latestRequestRef.current.get(key) !== requestId) {
+              finalized = true
+              return { status: 'CANCELLED' }
+            }
+
+            if (!cccdCheck.valid) {
+              const msg = cccdCheck.message || defaultRejectMsg
+              finalized = true
+              updateSlot(key, {
+                isCompressing: false,
+                status: 'INVALID',
+                error: msg,
+                warning: null,
+                validationResult: null,
+              })
+              return { status: 'INVALID', message: msg }
+            }
+
+            if (key === 'CCCD_FRONT' && cccdCheck.qrInfo) {
+              decodedQrInfo = cccdCheck.qrInfo
+            }
+            cccdSoftWarning = cccdCheck.warning
+          }
+        }
+
+        const rawSha256 = await computeFileSha256(normalizedFile)
+        if (latestRequestRef.current.get(key) !== requestId) {
+          finalized = true
+          return { status: 'CANCELLED' }
+        }
+
+        // 3. Watermark + Compression with 4000ms Promise.race timeout
+        //    If timed out and original file < 5MB, use original normalized file directly.
         const capturedAt = new Date()
         const angleLabel = ANGLE_LABELS[key] || key
-        const watermarked = await applyEvidenceWatermark(file, {
-          licensePlate: context?.licensePlate,
-          angleLabel,
-          capturedAt,
+
+        const compressPipeline = async (): Promise<File> => {
+          const watermarked = await applyEvidenceWatermark(normalizedFile, {
+            licensePlate: context?.licensePlate,
+            angleLabel,
+            capturedAt,
+          })
+          return compressImage(watermarked, MAX_DIMENSION_PX)
+        }
+
+        const directFallback =
+          normalizedFile.size < DIRECT_FALLBACK_MAX_BYTES ? normalizedFile : null
+        const processedFile = await withTimeout<File | null>(
+          compressPipeline(),
+          STEP_TIMEOUT_MS,
+          directFallback,
+        )
+        if (latestRequestRef.current.get(key) !== requestId) {
+          finalized = true
+          return { status: 'CANCELLED' }
+        }
+
+        const finalSource = processedFile ?? normalizedFile
+        const extension = EXTENSION_BY_TYPE[finalSource.type] ?? 'jpg'
+        const renamed = new File([finalSource], `${key}.${extension}`, {
+          type: finalSource.type || 'image/jpeg',
         })
-        if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
-
-        const compressed = await compressImage(watermarked, MAX_DIMENSION_PX)
-        if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
-
-        const extension = EXTENSION_BY_TYPE[compressed.type] ?? 'jpg'
-        const renamed = new File([compressed], `${key}.${extension}`, { type: compressed.type })
         const previewUrl = URL.createObjectURL(renamed)
         const sha256 = await computeFileSha256(renamed)
 
@@ -150,10 +345,10 @@ export function usePhotoCapture() {
           capturedAt,
           sha256,
           rawSha256,
-          source: context?.source ?? 'CAMERA',
+          source: decodedQrInfo ? 'QR_CODE' : (context?.source ?? 'CAMERA'),
         }
 
-        // CCCD cards validation
+        // CCCD cards duplicate check & completion
         if (key === 'CCCD_FRONT' || key === 'CCCD_BACK') {
           const otherIdKey: AngleCode = key === 'CCCD_FRONT' ? 'CCCD_BACK' : 'CCCD_FRONT'
           const otherSlot = slotsRef.current[otherIdKey]
@@ -162,6 +357,7 @@ export function usePhotoCapture() {
             (otherSlot?.photo?.rawSha256 && otherSlot.photo.rawSha256 === rawSha256)
           if (isDup) {
             const msg = 'Ảnh CCCD mặt sau bị trùng lặp với mặt trước. Vui lòng chụp rõ hai mặt thẻ riêng biệt.'
+            finalized = true
             updateSlot(key, {
               photo: photoObj,
               isCompressing: false,
@@ -172,14 +368,24 @@ export function usePhotoCapture() {
             return { status: 'INVALID', message: msg }
           }
 
+          finalized = true
           updateSlot(key, {
             photo: photoObj,
             isCompressing: false,
             status: 'VALID',
             error: null,
+            warning: cccdSoftWarning,
             validationResult: null,
           })
-          return { status: 'VALID' }
+          if (decodedQrInfo) {
+            context?.onCccdQrDecoded?.(decodedQrInfo)
+          }
+          return {
+            status: 'VALID',
+            warning: cccdSoftWarning,
+            qrInfo: decodedQrInfo,
+            cccdData: decodedQrInfo,
+          }
         }
 
         // Vehicle angles: Check client-side duplicate across all other slots that are VALID
@@ -194,6 +400,7 @@ export function usePhotoCapture() {
           const dupKey = duplicateEntry[0] as AngleCode
           const dupName = ANGLE_LABELS[dupKey] || dupKey
           const msg = `Ảnh này đã được sử dụng tại ${dupName}. Vui lòng chụp ảnh khác.`
+          finalized = true
           updateSlot(key, {
             photo: photoObj,
             isCompressing: false,
@@ -229,9 +436,13 @@ export function usePhotoCapture() {
             abortController.signal,
           )
 
-          if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
+          if (latestRequestRef.current.get(key) !== requestId) {
+            finalized = true
+            return { status: 'CANCELLED' }
+          }
 
           if (result.valid) {
+            finalized = true
             updateSlot(key, {
               photo: photoObj,
               isCompressing: false,
@@ -242,6 +453,7 @@ export function usePhotoCapture() {
             return { status: 'VALID', message: result.message }
           } else {
             const msg = result.message || 'Ảnh không đạt chuẩn kiểm định góc chụp.'
+            finalized = true
             updateSlot(key, {
               photo: photoObj,
               isCompressing: false,
@@ -252,10 +464,17 @@ export function usePhotoCapture() {
             return { status: 'INVALID', message: msg }
           }
         } catch (err: unknown) {
-          if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
+          if (latestRequestRef.current.get(key) !== requestId) {
+            finalized = true
+            return { status: 'CANCELLED' }
+          }
           const anyErr = err as { name?: string; response?: { data?: { message?: string } } }
-          if (anyErr?.name === 'CanceledError' || anyErr?.name === 'AbortError') return { status: 'CANCELLED' }
+          if (anyErr?.name === 'CanceledError' || anyErr?.name === 'AbortError') {
+            finalized = true
+            return { status: 'CANCELLED' }
+          }
           const msg = anyErr?.response?.data?.message || 'Không thể kiểm tra ảnh. Vui lòng thử lại.'
+          finalized = true
           updateSlot(key, {
             photo: photoObj,
             isCompressing: false,
@@ -266,14 +485,27 @@ export function usePhotoCapture() {
           return { status: 'ERROR', message: msg }
         }
       } catch {
-        if (latestRequestRef.current.get(key) !== requestId) return { status: 'CANCELLED' }
-        const msg = 'Không thể kiểm tra ảnh. Vui lòng thử lại.'
+        if (latestRequestRef.current.get(key) !== requestId) {
+          finalized = true
+          return { status: 'CANCELLED' }
+        }
+        const msg = 'Không thể xử lý ảnh. Vui lòng thử lại.'
+        finalized = true
         updateSlot(key, {
           isCompressing: false,
           status: 'ERROR',
           error: msg,
         })
         return { status: 'ERROR', message: msg }
+      } finally {
+        // Safety net: never leave a slot stuck in compressing/validating state
+        if (!finalized && latestRequestRef.current.get(key) === requestId) {
+          updateSlot(key, {
+            isCompressing: false,
+            status: 'ERROR',
+            error: 'Quá trình xử lý ảnh bị gián đoạn. Vui lòng thử lại.',
+          })
+        }
       }
     },
     [updateSlot],

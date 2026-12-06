@@ -20,10 +20,10 @@ public interface DamageDetectionRepository extends JpaRepository<DamageDetection
 
     List<DamageDetection> findByImage_ImageId(UUID imageId);
 
-    /** Damages not rejected by staff (is_overridden false or null) of several sessions, image fetched. */
+    /** Damages not rejected by staff (is_overridden false or null) of several sessions, image and session fetched. */
     @Query("""
-            select d from DamageDetection d join fetch d.image i
-            where i.session.sessionId in :sessionIds
+            select d from DamageDetection d join fetch d.image i join fetch i.session s
+            where s.sessionId in :sessionIds
               and (d.isOverridden = false or d.isOverridden is null)
             """)
     List<DamageDetection> findActiveBySessionIds(@Param("sessionIds") Collection<UUID> sessionIds);

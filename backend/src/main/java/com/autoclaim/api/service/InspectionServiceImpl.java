@@ -26,6 +26,7 @@ import com.autoclaim.api.entity.enums.VehicleStatus;
 import com.autoclaim.api.exception.BadRequestException;
 import com.autoclaim.api.exception.ConflictException;
 import com.autoclaim.api.exception.ResourceNotFoundException;
+import com.autoclaim.api.exception.StorageException;
 import com.autoclaim.api.exception.ValidationFailedException;
 import com.autoclaim.api.repository.BookingRepository;
 import com.autoclaim.api.repository.DamageDetectionRepository;
@@ -51,16 +52,21 @@ import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.HashSet;
-import java.util.Set;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -320,21 +326,33 @@ public class InspectionServiceImpl implements InspectionService {
             );
         }
 
-        // 2. Final Submission Gate: Tiền kiểm định toàn bộ 8 góc đối chiếu với ảnh giao xe đã xác nhận
-        Map<AngleCode, SlotValidationResponseDto> validationResults = new EnumMap<>(AngleCode.class);
-        Map<String, Object> invalidAngles = new LinkedHashMap<>();
+        // 2. Final Submission Gate: Tiền kiểm định toàn bộ 8 góc đối chiếu với ảnh giao xe đã xác nhận (Xử lý song song)
+        Map<AngleCode, SlotValidationResponseDto> validationResults = new ConcurrentHashMap<>();
+        Map<String, Object> invalidAngles = new ConcurrentHashMap<>();
 
+        List<CompletableFuture<Void>> valFutures = new ArrayList<>();
         for (int i = 0; i < CHECK_OUT_ANGLES.size(); i++) {
-            AngleCode angle = CHECK_OUT_ANGLES.get(i);
-            MultipartFile file = images.get(i);
-            SlotValidationResponseDto val = validateSlot(vehicle.getVehicleId(), booking.getBookingId(), angle, SessionType.CHECK_OUT, file, null);
-            validationResults.put(angle, val);
-            if (!val.isValid()) {
-                invalidAngles.put(angle.name(), Map.of(
-                        "errorCode", val.getErrorCode() != null ? val.getErrorCode() : "INVALID_ANGLE",
-                        "message", val.getMessage() != null ? val.getMessage() : "Ảnh không đạt chuẩn kiểm định căn chỉnh"
-                ));
-            }
+            final AngleCode angle = CHECK_OUT_ANGLES.get(i);
+            final MultipartFile file = images.get(i);
+
+            valFutures.add(CompletableFuture.runAsync(() -> {
+                SlotValidationResponseDto val = validateSlot(vehicle.getVehicleId(), booking.getBookingId(), angle, SessionType.CHECK_OUT, file, null);
+                validationResults.put(angle, val);
+                if (!val.isValid()) {
+                    invalidAngles.put(angle.name(), Map.of(
+                            "errorCode", val.getErrorCode() != null ? val.getErrorCode() : "INVALID_ANGLE",
+                            "message", val.getMessage() != null ? val.getMessage() : "Ảnh không đạt chuẩn kiểm định căn chỉnh"
+                    ));
+                }
+            }));
+        }
+
+        try {
+            CompletableFuture.allOf(valFutures.toArray(new CompletableFuture[0])).join();
+        } catch (CompletionException ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            log.error("Error during parallel slot validation", cause);
+            throw (cause instanceof RuntimeException re) ? re : new RuntimeException(cause);
         }
 
         if (!invalidAngles.isEmpty()) {
@@ -724,17 +742,20 @@ public class InspectionServiceImpl implements InspectionService {
             Map<AngleCode, SlotValidationResponseDto> validationResults) {
 
         String folder = "inspections/" + session.getSessionId();
-        List<String> uploadedUrls = new ArrayList<>(angleCodes.size());
-        List<InspectionImage> entities = new ArrayList<>(angleCodes.size());
+        List<String> uploadedUrls = Collections.synchronizedList(new ArrayList<>());
+        InspectionImage[] entitiesArr = new InspectionImage[angleCodes.size()];
 
-        try {
-            for (int i = 0; i < angleCodes.size(); i++) {
-                String imageUrl = s3StorageService.uploadFile(files.get(i), folder);
+        List<CompletableFuture<Void>> uploadFutures = new ArrayList<>();
+        for (int i = 0; i < angleCodes.size(); i++) {
+            final int idx = i;
+            final AngleCode angle = angleCodes.get(idx);
+            final MultipartFile file = files.get(idx);
+
+            uploadFutures.add(CompletableFuture.runAsync(() -> {
+                String imageUrl = s3StorageService.uploadFile(file, folder);
                 uploadedUrls.add(imageUrl);
 
-                AngleCode angle = angleCodes.get(i);
                 SlotValidationResponseDto val = validationResults != null ? validationResults.get(angle) : null;
-
                 InspectionImage.InspectionImageBuilder imgBuilder = InspectionImage.builder()
                         .session(session)
                         .angleCode(angle)
@@ -750,15 +771,19 @@ public class InspectionServiceImpl implements InspectionService {
                     imgBuilder.isValid(true);
                 }
 
-                entities.add(imgBuilder.build());
-            }
-        } catch (RuntimeException ex) {
-            // A mid-batch failure: remove the files that already made it to the bucket.
-            uploadedUrls.forEach(s3StorageService::deleteFileByUrl);
-            throw ex;
+                entitiesArr[idx] = imgBuilder.build();
+            }));
         }
 
-        // If the DB transaction later rolls back, remove the uploaded files as well.
+        try {
+            CompletableFuture.allOf(uploadFutures.toArray(new CompletableFuture[0])).join();
+        } catch (CompletionException ex) {
+            uploadedUrls.forEach(s3StorageService::deleteFileByUrl);
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            throw (cause instanceof RuntimeException re) ? re : new StorageException("Lỗi khi tải ảnh kiểm định lên S3", cause);
+        }
+
+        List<InspectionImage> entities = Arrays.asList(entitiesArr);
         s3StorageService.deleteOnRollback(uploadedUrls);
         return inspectionImageRepository.saveAllAndFlush(entities);
     }

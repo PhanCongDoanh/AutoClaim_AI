@@ -1,5 +1,6 @@
-import { Camera, Check, Eye, Loader2, Trash2, Upload } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
+import { Camera, Check, Eye, Loader2, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import { ImageSourceActionMenu } from '@/components/inspection/ImageSourceActionMenu'
 import { InAppCameraModal } from '@/components/inspection/InAppCameraModal'
 import { ANGLE_LABELS, VEHICLE_PHOTO_KEYS } from '@/components/inspection/photoAngles'
 import { EMPTY_PHOTO_SLOT, type CaptureOutcome, type PhotoSlot } from '@/hooks/usePhotoCapture'
@@ -29,7 +30,7 @@ import { compressImage } from '@/utils/imageCompression'
 import { normalizePlate, PLATE_PATTERN } from './licensePlate'
 
 const SEAT_OPTIONS = [4, 5, 7, 9, 16] as const
-const ACCEPTED_TYPES = ['image/jpeg', 'image/png']
+const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 /** AdminService rejects duplicates with "Vehicle with license plate '…' already exists". */
 const DUPLICATE_PLATE_MESSAGE = /already exists/i
@@ -100,6 +101,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
   const [compressingAngle, setCompressingAngle] = useState<AngleCode | null>(null)
   const [enlargedImage, setEnlargedImage] = useState<{ url: string; label: string } | null>(null)
   const [cameraAngle, setCameraAngle] = useState<AngleCode | null>(null)
+  const [isAvatarCameraOpen, setIsAvatarCameraOpen] = useState(false)
 
   const ownedPreviewRef = useRef<string | null>(null)
   const ownedAnglePreviewsRef = useRef<Partial<Record<AngleCode, string>>>({})
@@ -147,14 +149,16 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
     setPreviewUrl(url)
   }
 
-  async function handleFile(file: File) {
+  async function handleFile(file: File): Promise<CaptureOutcome> {
     if (!ACCEPTED_TYPES.includes(file.type)) {
-      setErrors((prev) => ({ ...prev, image: 'Chỉ hỗ trợ ảnh JPG hoặc PNG.' }))
-      return
+      const msg = 'Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP.'
+      setErrors((prev) => ({ ...prev, image: msg }))
+      return { status: 'INVALID', message: msg }
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      setErrors((prev) => ({ ...prev, image: 'Ảnh vượt quá 5MB.' }))
-      return
+      const msg = 'Ảnh vượt quá 5MB.'
+      setErrors((prev) => ({ ...prev, image: msg }))
+      return { status: 'INVALID', message: msg }
     }
     setErrors((prev) => ({ ...prev, image: undefined }))
     setIsCompressing(true)
@@ -162,8 +166,11 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
       const compressed = await compressImage(file, 1280)
       setImage(compressed)
       replacePreview(URL.createObjectURL(compressed))
+      return { status: 'VALID' }
     } catch {
-      setErrors((prev) => ({ ...prev, image: 'Không xử lý được ảnh. Vui lòng chọn ảnh khác.' }))
+      const msg = 'Không xử lý được ảnh. Vui lòng chọn ảnh khác.'
+      setErrors((prev) => ({ ...prev, image: msg }))
+      return { status: 'ERROR', message: msg }
     } finally {
       setIsCompressing(false)
     }
@@ -208,7 +215,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
 
   async function handleAngleFile(angle: AngleCode, file: File): Promise<CaptureOutcome> {
     if (!ACCEPTED_TYPES.includes(file.type)) {
-      const msg = 'Chỉ hỗ trợ ảnh JPG hoặc PNG.'
+      const msg = 'Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP.'
       toast.error(msg)
       return { status: 'INVALID', message: msg }
     }
@@ -313,14 +320,15 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
     <>
       <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
         <SheetBody className="space-y-6">
-          {/* Avatar upload (Device upload only, no camera) */}
+          {/* Avatar upload with unified 3-option ImageSourceActionMenu */}
           <div className="space-y-2">
             <Label className="font-semibold text-slate-900">Ảnh đại diện xe</Label>
             <ImageDropzone
               previewUrl={previewUrl}
               isCompressing={isCompressing}
               disabled={isSubmitting}
-              onFile={handleFile}
+              onFile={(file) => void handleFile(file)}
+              onOpenCamera={() => setIsAvatarCameraOpen(true)}
               discardLabel={image ? (currentAvatarUrl ? 'Giữ ảnh cũ' : 'Xóa ảnh') : undefined}
               onDiscard={discardNewImage}
             />
@@ -487,6 +495,20 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
         </Dialog>
       )}
 
+      {/* Vehicle Avatar Camera Modal */}
+      {isAvatarCameraOpen && (
+        <InAppCameraModal
+          open
+          initialAngle="ANGLE_1"
+          sessionType="CHECK_IN"
+          customTitle="Ảnh đại diện xe"
+          hideGuideOverlay
+          guidedMode={false}
+          onAcceptPhoto={(_angle, file) => handleFile(file)}
+          onClose={() => setIsAvatarCameraOpen(false)}
+        />
+      )}
+
       {/* Guided 8-angle WebRTC Camera Modal */}
       {cameraAngle && (
         <InAppCameraModal
@@ -508,25 +530,28 @@ interface ImageDropzoneProps {
   isCompressing: boolean
   disabled: boolean
   onFile: (file: File) => void
+  onOpenCamera: () => void
   /** Shown as the undo action for a newly picked photo; hidden when undefined. */
   discardLabel?: string
   onDiscard: () => void
 }
 
-/** Avatar Dropzone: device upload only, no camera. */
-function ImageDropzone({ previewUrl, isCompressing, disabled, onFile, discardLabel, onDiscard }: ImageDropzoneProps) {
-  const inputRef = useRef<HTMLInputElement>(null)
+/** Avatar Dropzone: supports drag-and-drop + unified 3-option ImageSourceActionMenu. */
+function ImageDropzone({
+  previewUrl,
+  isCompressing,
+  disabled,
+  onFile,
+  onOpenCamera,
+  discardLabel,
+  onDiscard,
+}: ImageDropzoneProps) {
   const [isDragging, setIsDragging] = useState(false)
+  const [isMenuOpen, setIsMenuOpen] = useState(false)
   const isBusy = isCompressing || disabled
 
-  function openPicker() {
-    if (!isBusy) inputRef.current?.click()
-  }
-
-  function handleChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (file) onFile(file)
+  function openMenu() {
+    if (!isBusy) setIsMenuOpen(true)
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
@@ -551,9 +576,9 @@ function ImageDropzone({ previewUrl, isCompressing, disabled, onFile, discardLab
     >
       <button
         type="button"
-        onClick={openPicker}
+        onClick={openMenu}
         disabled={isBusy}
-        aria-label={previewUrl ? 'Đổi ảnh đại diện xe' : 'Chọn ảnh đại diện xe từ thiết bị'}
+        aria-label={previewUrl ? 'Đổi ảnh đại diện xe' : 'Chạm để chụp hoặc chọn ảnh đại diện xe'}
         className={cn(
           'relative flex h-24 w-32 shrink-0 items-center justify-center overflow-hidden rounded-lg text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           previewUrl
@@ -576,11 +601,11 @@ function ImageDropzone({ previewUrl, isCompressing, disabled, onFile, discardLab
       <div className="space-y-1 text-xs text-muted-foreground">
         <p>
           Kéo thả hoặc{' '}
-          <button type="button" onClick={openPicker} className="font-medium text-primary hover:underline">
-            {previewUrl ? 'đổi ảnh' : 'tải ảnh từ thiết bị'}
+          <button type="button" onClick={openMenu} className="font-medium text-primary hover:underline">
+            {previewUrl ? 'chụp lại / đổi ảnh' : 'chọn hoặc chụp ảnh'}
           </button>
         </p>
-        <p>JPG, PNG · tối đa 5MB</p>
+        <p>JPG, PNG, WebP · tối đa 5MB</p>
         {discardLabel && !isBusy && (
           <button
             type="button"
@@ -593,7 +618,13 @@ function ImageDropzone({ previewUrl, isCompressing, disabled, onFile, discardLab
         )}
       </div>
 
-      <input ref={inputRef} type="file" accept="image/jpeg,image/png" hidden onChange={handleChange} />
+      <ImageSourceActionMenu
+        open={isMenuOpen}
+        onOpenChange={setIsMenuOpen}
+        title="Ảnh đại diện xe"
+        onSelectFile={onFile}
+        onOpenCamera={onOpenCamera}
+      />
     </div>
   )
 }
@@ -610,7 +641,7 @@ interface AngleReferenceCardProps {
   onView: () => void
 }
 
-/** Single angle reference photo slot (1 of 8): WebRTC camera + device upload fallback, preview, delete. */
+/** Single angle reference photo slot (1 of 8) using unified 3-option ImageSourceActionMenu. */
 function AngleReferenceCard({
   index,
   label,
@@ -622,18 +653,12 @@ function AngleReferenceCard({
   onDelete,
   onView,
 }: AngleReferenceCardProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [isMenuOpen, setIsMenuOpen] = useState(false)
 
-  function openFilePicker() {
+  function openMenu() {
     if (!disabled && !isBusy) {
-      fileInputRef.current?.click()
+      setIsMenuOpen(true)
     }
-  }
-
-  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (file) onFileSelected(file)
   }
 
   return (
@@ -652,16 +677,24 @@ function AngleReferenceCard({
       <div className="relative aspect-[4/3] w-full overflow-hidden rounded-md bg-white border border-slate-100 flex items-center justify-center">
         {imageUrl ? (
           <>
-            <img src={imageUrl} alt={`${index}. ${label}`} className="h-full w-full object-cover" />
+            <img
+              src={imageUrl}
+              alt={`${index}. ${label}`}
+              className="h-full w-full cursor-pointer object-cover"
+              onClick={openMenu}
+            />
             {/* Action buttons on hover / overlay */}
-            <div className="absolute inset-0 flex items-center justify-center gap-1 bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+            <div className="absolute inset-0 flex items-center justify-center gap-1.5 bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
               <Button
                 type="button"
                 size="icon"
                 variant="secondary"
                 className="h-7 w-7 rounded-full bg-white/90 text-slate-800 hover:bg-white shadow"
                 title="Xem ảnh phóng to"
-                onClick={onView}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onView()
+                }}
               >
                 <Eye className="h-3.5 w-3.5" />
               </Button>
@@ -670,22 +703,14 @@ function AngleReferenceCard({
                 size="icon"
                 variant="secondary"
                 className="h-7 w-7 rounded-full bg-white/90 text-brand-700 hover:bg-white shadow"
-                title="Chụp lại bằng Camera"
-                onClick={onOpenCamera}
+                title="Chụp lại / Thay ảnh"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  openMenu()
+                }}
                 disabled={disabled || isBusy}
               >
-                <Camera className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                type="button"
-                size="icon"
-                variant="secondary"
-                className="h-7 w-7 rounded-full bg-white/90 text-slate-800 hover:bg-white shadow"
-                title="Chọn ảnh từ thư viện"
-                onClick={openFilePicker}
-                disabled={disabled || isBusy}
-              >
-                <Upload className="h-3.5 w-3.5" />
+                <RotateCcw className="h-3.5 w-3.5" />
               </Button>
               <Button
                 type="button"
@@ -693,7 +718,10 @@ function AngleReferenceCard({
                 variant="destructive"
                 className="h-7 w-7 rounded-full shadow"
                 title="Xóa ảnh này"
-                onClick={onDelete}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onDelete()
+                }}
                 disabled={disabled || isBusy}
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -701,28 +729,16 @@ function AngleReferenceCard({
             </div>
           </>
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 p-1.5">
-            <button
-              type="button"
-              onClick={onOpenCamera}
-              disabled={disabled || isBusy}
-              className="flex flex-1 w-full flex-col items-center justify-center gap-1 rounded text-brand-600 hover:bg-brand-50/70 transition-colors focus-visible:outline-none"
-              title={`Chụp góc ${index}: ${label} bằng Camera`}
-            >
-              <Camera className="h-5 w-5" />
-              <span className="text-[10px] font-semibold">Chụp ảnh</span>
-            </button>
-            <button
-              type="button"
-              onClick={openFilePicker}
-              disabled={disabled || isBusy}
-              className="inline-flex w-full items-center justify-center gap-1 rounded border border-slate-200 bg-slate-50 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
-              title={`Chọn ảnh góc ${index}: ${label} từ thư viện`}
-            >
-              <Upload className="h-2.5 w-2.5" />
-              Thư viện
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={openMenu}
+            disabled={disabled || isBusy}
+            className="flex h-full w-full flex-col items-center justify-center gap-1.5 p-2 text-brand-600 transition-colors hover:bg-brand-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+            title={`Chạm để chụp hoặc chọn ảnh góc ${index}: ${label}`}
+          >
+            <Camera className="h-5 w-5" />
+            <span className="text-[11px] font-semibold">Chạm để chụp</span>
+          </button>
         )}
 
         {isBusy && (
@@ -732,13 +748,12 @@ function AngleReferenceCard({
         )}
       </div>
 
-      {/* Hidden file input: device gallery fallback */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/jpeg,image/png"
-        hidden
-        onChange={handleFileChange}
+      <ImageSourceActionMenu
+        open={isMenuOpen}
+        onOpenChange={setIsMenuOpen}
+        title={`Góc ${index}: ${label}`}
+        onSelectFile={onFileSelected}
+        onOpenCamera={onOpenCamera}
       />
     </div>
   )

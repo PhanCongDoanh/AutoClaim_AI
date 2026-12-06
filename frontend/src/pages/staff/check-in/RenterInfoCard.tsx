@@ -14,6 +14,10 @@ interface RenterInfoCardProps {
   values: RenterFormValues
   errors: RenterFormErrors
   onChange: <K extends keyof RenterFormValues>(field: K, value: RenterFormValues[K]) => void
+  /** Decoded CCCD info (from QR scanner modal OR auto-decoded when uploading CCCD_FRONT). */
+  scannedCccd?: ParsedCccdInfo | null
+  /** Called whenever QR scanner decodes CCCD info. */
+  onCccdInfoDecoded?: (info: ParsedCccdInfo) => void
   /** Auto-saves the captured front CCCD frame into the `CCCD_FRONT` slot when QR scan succeeds. */
   onCccdFrontCaptured?: (file: File) => void
 }
@@ -21,14 +25,23 @@ interface RenterInfoCardProps {
 /** Bold labels with a red required asterisk. */
 const LABEL_CLASS = 'text-[14px] font-semibold text-slate-800 [&>span]:text-red-500'
 
-export function RenterInfoCard({ values, errors, onChange, onCccdFrontCaptured }: RenterInfoCardProps) {
+export function RenterInfoCard({
+  values,
+  errors,
+  onChange,
+  scannedCccd: controlledScannedCccd,
+  onCccdInfoDecoded,
+  onCccdFrontCaptured,
+}: RenterInfoCardProps) {
   const [minReturnAt] = useState(() => toDateTimeLocal(new Date()))
   const [isQrOpen, setIsQrOpen] = useState(false)
-  const [scannedCccd, setScannedCccd] = useState<ParsedCccdInfo | null>(null)
+  const [localScannedCccd, setLocalScannedCccd] = useState<ParsedCccdInfo | null>(null)
+  const scannedCccd = controlledScannedCccd ?? localScannedCccd
 
   function handleQrDecoded(info: ParsedCccdInfo, frontImageFile: File | null) {
     setIsQrOpen(false)
-    setScannedCccd(info)
+    setLocalScannedCccd(info)
+    onCccdInfoDecoded?.(info)
     onChange('renterName', info.fullName)
     if (frontImageFile && onCccdFrontCaptured) {
       onCccdFrontCaptured(frontImageFile)
@@ -75,10 +88,10 @@ export function RenterInfoCard({ values, errors, onChange, onCccdFrontCaptured }
             )}
           </FormField>
           {scannedCccd && (
-            <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700">
+            <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
               <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" strokeWidth={3} />
               <span>
-                Đã xác thực: CCCD <strong>{scannedCccd.cccdNumber}</strong>
+                Đã quét QR: <strong>{scannedCccd.cccdNumber}</strong>
                 {scannedCccd.dob ? ` • Sinh ngày: ${scannedCccd.dob}` : ''}
               </span>
             </div>
