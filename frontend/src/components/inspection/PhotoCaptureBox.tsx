@@ -1,5 +1,6 @@
 import { Camera, Check, Eye, Loader2, RotateCcw, TriangleAlert, X } from 'lucide-react'
 import { useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { ImageSourceActionMenu } from '@/components/inspection/ImageSourceActionMenu'
 import { Button } from '@/components/ui/button'
 import type { PhotoSlot } from '@/hooks/usePhotoCapture'
 import { cn } from '@/lib/utils'
@@ -45,9 +46,10 @@ export function PhotoCaptureBox({
   sessionType = 'CHECK_IN',
   onOpenCamera,
 }: PhotoCaptureBoxProps) {
-  const inputRef = useRef<HTMLInputElement>(null)
+  const fallbackCameraInputRef = useRef<HTMLInputElement>(null)
+  const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isEnlarged, setIsEnlarged] = useState(false)
-  const { photo, isCompressing, status, validationResult, error } = slot
+  const { photo, isCompressing, status, validationResult, error, warning } = slot
 
   const isValidating = isCompressing || status === 'VALIDATING'
   const isValid = status === 'VALID'
@@ -55,18 +57,21 @@ export function PhotoCaptureBox({
   const isError = status === 'ERROR'
   const isReady = variant === 'document' ? Boolean(photo) && !isValidating && !error && isValid : isValid
 
-  function openPicker() {
+  function openSourceMenu() {
     if (disabled || isValidating) return
+    setIsMenuOpen(true)
+  }
+
+  function handleCameraChoice() {
     if (onOpenCamera) {
       onOpenCamera()
       return
     }
-    inputRef.current?.click()
+    fallbackCameraInputRef.current?.click()
   }
 
-  function handleChange(event: ChangeEvent<HTMLInputElement>) {
+  function handleFallbackCameraChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
-    // Reset so selecting the same file again still fires `change`.
     event.target.value = ''
     if (file) onSelect(file)
   }
@@ -76,7 +81,7 @@ export function PhotoCaptureBox({
   const frame = (
     <button
       type="button"
-      onClick={openPicker}
+      onClick={openSourceMenu}
       disabled={disabled || isValidating}
       aria-label={photo ? `Chụp lại ${label}` : `Chụp ${label}`}
       className={cn(
@@ -140,7 +145,13 @@ export function PhotoCaptureBox({
       {isValidating && (
         <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-900/65 p-2 text-center text-xs font-semibold text-white backdrop-blur-[2px]">
           <Loader2 className="h-6 w-6 animate-spin text-white" />
-          <span>{isCompressing ? 'Đang nén ảnh…' : 'Đang kiểm tra góc chụp…'}</span>
+          <span>
+            {variant === 'document'
+              ? 'Đang xác thực CCCD…'
+              : isCompressing
+                ? 'Đang nén ảnh…'
+                : 'Đang kiểm tra góc chụp…'}
+          </span>
         </span>
       )}
 
@@ -198,15 +209,24 @@ export function PhotoCaptureBox({
     </button>
   )
 
-  const input = (
-    <input
-      ref={inputRef}
-      type="file"
-      accept="image/*"
-      capture="environment"
-      hidden
-      onChange={handleChange}
-    />
+  const sourceMenu = (
+    <>
+      <ImageSourceActionMenu
+        open={isMenuOpen}
+        onOpenChange={setIsMenuOpen}
+        title={label}
+        onSelectFile={onSelect}
+        onOpenCamera={handleCameraChoice}
+      />
+      <input
+        ref={fallbackCameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+        onChange={handleFallbackCameraChange}
+      />
+    </>
   )
 
   if (variant === 'document') {
@@ -218,23 +238,28 @@ export function PhotoCaptureBox({
           {isReady && <CapturedBadge label={isFromQr ? 'Đã chụp (Từ QR Code)' : 'Đã chụp'} />}
         </div>
         {frame}
-        {input}
-        {(error || photo) && (
-          <div className="flex min-h-7 items-center justify-end">
-            {error ? (
-              <ErrorText message={error} />
-            ) : (
+        {sourceMenu}
+        {(error || warning || photo) && (
+          <div className="space-y-1.5">
+            <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">{error && <ErrorText message={error} />}</div>
               <Button
                 type="button"
                 variant="link"
                 size="sm"
-                className="h-7 px-0 font-semibold text-brand-600"
-                onClick={openPicker}
+                className="h-7 shrink-0 px-0 font-semibold text-brand-600"
+                onClick={openSourceMenu}
                 disabled={disabled || isValidating}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Chụp lại
               </Button>
+            </div>
+            {!error && warning && (
+              <p className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug font-medium text-amber-800">
+                <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+                <span>{warning}</span>
+              </p>
             )}
           </div>
         )}
@@ -255,7 +280,7 @@ export function PhotoCaptureBox({
         )}
       >
         {frame}
-        {input}
+        {sourceMenu}
 
         {/* Footer Info */}
         {isValid && (
@@ -289,7 +314,7 @@ export function PhotoCaptureBox({
                 variant="secondary"
                 size="sm"
                 className="h-6 gap-1 px-2 text-[11px] font-semibold text-red-700 border-red-200 hover:bg-red-100"
-                onClick={openPicker}
+                onClick={openSourceMenu}
                 disabled={disabled || isValidating}
               >
                 <RotateCcw className="h-3 w-3" />

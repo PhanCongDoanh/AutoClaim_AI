@@ -13,6 +13,7 @@ import com.autoclaim.api.entity.enums.RoleName;
 import com.autoclaim.api.entity.enums.VehicleStatus;
 import com.autoclaim.api.exception.BadRequestException;
 import com.autoclaim.api.exception.ResourceNotFoundException;
+import com.autoclaim.api.exception.StorageException;
 import com.autoclaim.api.repository.RoleRepository;
 import com.autoclaim.api.repository.UserRepository;
 import com.autoclaim.api.repository.VehicleReferenceImageRepository;
@@ -27,10 +28,13 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 @Service
 @RequiredArgsConstructor
@@ -176,32 +180,52 @@ public class AdminService {
         }
 
         if (referenceImages != null && !referenceImages.isEmpty()) {
-            List<String> uploadedUrls = new ArrayList<>();
+            List<String> uploadedUrls = Collections.synchronizedList(new ArrayList<>());
             String folder = "vehicles/references/" + vehicle.getVehicleId();
+
+            record UploadedRef(AngleCode angle, String url) {}
+            List<CompletableFuture<UploadedRef>> futures = new ArrayList<>();
+
             for (Map.Entry<AngleCode, MultipartFile> entry : referenceImages.entrySet()) {
                 AngleCode angle = entry.getKey();
                 MultipartFile file = entry.getValue();
                 if (file == null || file.isEmpty()) continue;
 
-                String url = s3StorageService.uploadFile(file, folder);
-                uploadedUrls.add(url);
+                futures.add(CompletableFuture.supplyAsync(() -> {
+                    String url = s3StorageService.uploadFile(file, folder);
+                    uploadedUrls.add(url);
+                    s3StorageService.deleteOnRollback(url);
+                    return new UploadedRef(angle, url);
+                }));
+            }
 
+            List<UploadedRef> results;
+            try {
+                results = futures.stream().map(CompletableFuture::join).toList();
+            } catch (CompletionException ex) {
+                uploadedUrls.forEach(s3StorageService::deleteFileByUrl);
+                Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                if (cause instanceof RuntimeException re) throw re;
+                throw new StorageException("Lỗi khi tải ảnh tham chiếu lên hệ thống lưu trữ", cause);
+            }
+
+            // Save reference image records on the main thread within the active transaction
+            for (UploadedRef refData : results) {
                 Optional<VehicleReferenceImage> existing = vehicleReferenceImageRepository
-                        .findByVehicle_VehicleIdAndAngleCode(vehicle.getVehicleId(), angle);
+                        .findByVehicle_VehicleIdAndAngleCode(vehicle.getVehicleId(), refData.angle());
                 if (existing.isPresent()) {
                     VehicleReferenceImage ref = existing.get();
                     s3StorageService.deleteAfterCommit(ref.getImageUrl());
-                    ref.setImageUrl(url);
+                    ref.setImageUrl(refData.url());
                     vehicleReferenceImageRepository.save(ref);
                 } else {
                     vehicleReferenceImageRepository.save(VehicleReferenceImage.builder()
                             .vehicle(vehicle)
-                            .angleCode(angle)
-                            .imageUrl(url)
+                            .angleCode(refData.angle())
+                            .imageUrl(refData.url())
                             .build());
                 }
             }
-            s3StorageService.deleteOnRollback(uploadedUrls);
         }
     }
 

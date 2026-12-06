@@ -69,7 +69,17 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(StorageException.class)
     public ResponseEntity<ErrorResponse> handleStorage(StorageException ex, HttpServletRequest request) {
         log.error("Object storage error on {} {}", request.getMethod(), request.getRequestURI(), ex);
-        return build(HttpStatus.BAD_GATEWAY, ex.getMessage(), request, null);
+        String msg = ex.getMessage();
+        if (msg == null || msg.isBlank()) {
+            msg = "Lỗi khi kết nối hoặc tải ảnh lên hệ thống lưu trữ (Storage). Vui lòng thử lại.";
+        }
+        return build(HttpStatus.BAD_GATEWAY, msg, request, null);
+    }
+
+    @ExceptionHandler(software.amazon.awssdk.core.exception.SdkException.class)
+    public ResponseEntity<ErrorResponse> handleSdkException(software.amazon.awssdk.core.exception.SdkException ex, HttpServletRequest request) {
+        log.error("AWS S3 SDK error on {} {}", request.getMethod(), request.getRequestURI(), ex);
+        return build(HttpStatus.BAD_GATEWAY, "Không thể kết nối đến hệ thống lưu trữ hình ảnh (Supabase Storage). Vui lòng thử lại.", request, null);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

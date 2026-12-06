@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, Check, CircleCheck, Loader2, Lock, LogIn, TriangleAlert } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { toast } from 'sonner'
 import { PAGE_PRIMARY_ACTION_CLASS, PageHeader } from '@/components/layout/PageHeader'
 import { StickyActionBar } from '@/components/layout/StickyActionBar'
 import {
@@ -19,6 +20,7 @@ import { getErrorMessage } from '@/services/apiClient'
 import { inspectionService } from '@/services/inspectionService'
 import { vehicleService } from '@/services/vehicleService'
 import type { AngleCode } from '@/types'
+import type { ParsedCccdInfo } from '@/utils/cccdQrParser'
 import { IdCardPhotosCard } from './check-in/IdCardPhotosCard'
 import { RenterInfoCard } from './check-in/RenterInfoCard'
 import {
@@ -46,6 +48,7 @@ export default function CheckIn() {
 
   const [step, setStep] = useState<1 | 2>(1)
   const [values, setValues] = useState<RenterFormValues>(INITIAL_RENTER_VALUES)
+  const [scannedCccd, setScannedCccd] = useState<ParsedCccdInfo | null>(null)
   const [errors, setErrors] = useState<RenterFormErrors>({})
   const [showMissingIdCard, setShowMissingIdCard] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -73,9 +76,21 @@ export default function CheckIn() {
   }, [vehicle?.vehicleId])
 
   const { getSlot, capture, countReady, getOrderedFiles, invalidateSlots } = usePhotoCapture()
+  const frontSlot = getSlot('CCCD_FRONT')
+  const backSlot = getSlot('CCCD_BACK')
   const idCardReady = countReady(ID_CARD_PHOTO_KEYS)
   const vehicleReady = countReady(VEHICLE_PHOTO_KEYS)
   const allPhotos = getOrderedFiles(CHECK_IN_PHOTO_KEYS)
+
+  const isStep1Valid = useMemo(() => {
+    const fullNameOk = values.renterName.trim().length >= 2
+    const phoneDigits = values.renterPhone.replace(/\D/g, '')
+    const phoneOk = phoneDigits.length >= 9 && phoneDigits.length <= 11
+    const expectedReturnOk = Boolean(values.expectedReturnAt && values.expectedReturnAt.trim())
+    const frontOk = frontSlot.status === 'VALID' && Boolean(frontSlot.photo?.file)
+    const backOk = backSlot.status === 'VALID' && Boolean(backSlot.photo?.file)
+    return fullNameOk && phoneOk && expectedReturnOk && frontOk && backOk
+  }, [values.renterName, values.renterPhone, values.expectedReturnAt, frontSlot, backSlot])
 
   function updateField<K extends keyof RenterFormValues>(field: K, value: RenterFormValues[K]) {
     setValues((prev) => ({ ...prev, [field]: value }))
@@ -88,6 +103,7 @@ export default function CheckIn() {
   }
 
   function handleContinue() {
+    if (!isStep1Valid) return
     const nextErrors = validateRenter(values)
     const idCardComplete = idCardReady === ID_CARD_PHOTO_KEYS.length
     setErrors(nextErrors)
@@ -155,6 +171,8 @@ export default function CheckIn() {
                 values={values}
                 errors={errors}
                 onChange={updateField}
+                scannedCccd={scannedCccd}
+                onCccdInfoDecoded={setScannedCccd}
                 onCccdFrontCaptured={(file) =>
                   capture('CCCD_FRONT', file, {
                     vehicleId: vehicle.vehicleId,
@@ -166,13 +184,25 @@ export default function CheckIn() {
               />
               <IdCardPhotosCard
                 getSlot={getSlot}
-                onCapture={(key, file) =>
-                  capture(key, file, {
+                onCapture={async (key, file) => {
+                  const outcome = await capture(key, file, {
                     vehicleId: vehicle.vehicleId,
                     sessionType: 'CHECK_IN',
                     licensePlate: vehicle.licensePlate,
                   })
-                }
+                  const decoded = outcome.cccdData ?? outcome.qrInfo
+                  if (decoded) {
+                    setScannedCccd(decoded)
+                    updateField('renterName', decoded.fullName)
+                    toast.success('Đã tự động đọc QR từ ảnh CCCD', {
+                      description: `${decoded.fullName} · CCCD ${decoded.cccdNumber}${decoded.dob ? ` · ${decoded.dob}` : ''}`,
+                    })
+                  }
+                  if (outcome.status === 'INVALID' && outcome.message) {
+                    toast.error(outcome.message)
+                  }
+                  return outcome
+                }}
                 readyCount={idCardReady}
                 showMissing={showMissingIdCard}
               />
@@ -225,7 +255,18 @@ export default function CheckIn() {
               <Button asChild variant="ghost" className="h-11 rounded-xl px-5 font-semibold text-slate-800">
                 <Link to="/staff">Hủy</Link>
               </Button>
-              <Button onClick={handleContinue} className={PAGE_PRIMARY_ACTION_CLASS}>
+              <Button
+                type="button"
+                onClick={handleContinue}
+                disabled={!isStep1Valid}
+                aria-disabled={!isStep1Valid}
+                className={cn(
+                  'h-11 rounded-xl px-5 font-semibold transition-colors [&_svg]:size-5',
+                  isStep1Valid
+                    ? 'bg-blue-600 text-white shadow-sm hover:bg-blue-700'
+                    : 'bg-slate-200 text-slate-400 shadow-none cursor-not-allowed pointer-events-none hover:bg-slate-200',
+                )}
+              >
                 Tiếp tục: Chụp 8 góc xe
                 <ArrowRight />
               </Button>
