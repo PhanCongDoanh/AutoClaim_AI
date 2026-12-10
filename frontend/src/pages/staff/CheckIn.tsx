@@ -13,6 +13,7 @@ import { SelectVehiclePrompt } from '@/components/inspection/SelectVehiclePrompt
 import { VehicleAnglesStep } from '@/components/inspection/VehicleAnglesStep'
 import { VehicleSummaryCard } from '@/components/inspection/VehicleSummaryCard'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { usePhotoCapture } from '@/hooks/usePhotoCapture'
 import { useVehicles } from '@/hooks/useVehicles'
 import { cn } from '@/lib/utils'
@@ -20,12 +21,13 @@ import { getErrorMessage } from '@/services/apiClient'
 import { inspectionService } from '@/services/inspectionService'
 import { vehicleService } from '@/services/vehicleService'
 import type { AngleCode } from '@/types'
-import type { ParsedCccdInfo } from '@/utils/cccdQrParser'
+import { maskCccd, type ParsedCccdInfo } from '@/utils/cccdQrParser'
 import { IdCardPhotosCard } from './check-in/IdCardPhotosCard'
 import { RenterInfoCard } from './check-in/RenterInfoCard'
 import {
   INITIAL_RENTER_VALUES,
   toCheckInRequest,
+  validateExpectedReturnAt,
   validateRenter,
   type RenterFormErrors,
   type RenterFormValues,
@@ -51,6 +53,7 @@ export default function CheckIn() {
   const [scannedCccd, setScannedCccd] = useState<ParsedCccdInfo | null>(null)
   const [errors, setErrors] = useState<RenterFormErrors>({})
   const [showMissingIdCard, setShowMissingIdCard] = useState(false)
+  const [idCardConfirmed, setIdCardConfirmed] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [referenceUrls, setReferenceUrls] = useState<Partial<Record<AngleCode, string>>>({})
@@ -82,19 +85,41 @@ export default function CheckIn() {
   const vehicleReady = countReady(VEHICLE_PHOTO_KEYS)
   const allPhotos = getOrderedFiles(CHECK_IN_PHOTO_KEYS)
 
+  const needsIdCardConfirmation =
+    frontSlot.status === 'NEEDS_CONFIRMATION' || backSlot.status === 'NEEDS_CONFIRMATION'
+
   const isStep1Valid = useMemo(() => {
     const fullNameOk = values.renterName.trim().length >= 2
     const phoneDigits = values.renterPhone.replace(/\D/g, '')
     const phoneOk = phoneDigits.length >= 9 && phoneDigits.length <= 11
-    const expectedReturnOk = Boolean(values.expectedReturnAt && values.expectedReturnAt.trim())
-    const frontOk = frontSlot.status === 'VALID' && Boolean(frontSlot.photo?.file)
-    const backOk = backSlot.status === 'VALID' && Boolean(backSlot.photo?.file)
-    return fullNameOk && phoneOk && expectedReturnOk && frontOk && backOk
-  }, [values.renterName, values.renterPhone, values.expectedReturnAt, frontSlot, backSlot])
+    const expectedReturnOk = !validateExpectedReturnAt(values.expectedReturnAt)
+    const isIdCardAccepted = (status: typeof frontSlot.status) =>
+      status === 'VALID' || status === 'NEEDS_CONFIRMATION'
+    const frontOk = isIdCardAccepted(frontSlot.status) && Boolean(frontSlot.photo?.file)
+    const backOk = isIdCardAccepted(backSlot.status) && Boolean(backSlot.photo?.file)
+    const confirmationOk = !needsIdCardConfirmation || idCardConfirmed
+    return fullNameOk && phoneOk && expectedReturnOk && frontOk && backOk && confirmationOk
+  }, [
+    values.renterName,
+    values.renterPhone,
+    values.expectedReturnAt,
+    frontSlot,
+    backSlot,
+    needsIdCardConfirmation,
+    idCardConfirmed,
+  ])
 
   function updateField<K extends keyof RenterFormValues>(field: K, value: RenterFormValues[K]) {
     setValues((prev) => ({ ...prev, [field]: value }))
+    if (field === 'expectedReturnAt') {
+      setErrors((prev) => ({ ...prev, expectedReturnAt: validateExpectedReturnAt(value as string) }))
+      return
+    }
     if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }))
+  }
+
+  function handleExpectedReturnBlur() {
+    setErrors((prev) => ({ ...prev, expectedReturnAt: validateExpectedReturnAt(values.expectedReturnAt) }))
   }
 
   function goToStep(next: 1 | 2) {
@@ -171,6 +196,7 @@ export default function CheckIn() {
                 values={values}
                 errors={errors}
                 onChange={updateField}
+                onExpectedReturnBlur={handleExpectedReturnBlur}
                 scannedCccd={scannedCccd}
                 onCccdInfoDecoded={setScannedCccd}
                 onCccdFrontCaptured={(file) =>
@@ -185,6 +211,7 @@ export default function CheckIn() {
               <IdCardPhotosCard
                 getSlot={getSlot}
                 onCapture={async (key, file) => {
+                  setIdCardConfirmed(false)
                   const outcome = await capture(key, file, {
                     vehicleId: vehicle.vehicleId,
                     sessionType: 'CHECK_IN',
@@ -195,7 +222,7 @@ export default function CheckIn() {
                     setScannedCccd(decoded)
                     updateField('renterName', decoded.fullName)
                     toast.success('Đã tự động đọc QR từ ảnh CCCD', {
-                      description: `${decoded.fullName} · CCCD ${decoded.cccdNumber}${decoded.dob ? ` · ${decoded.dob}` : ''}`,
+                      description: `${decoded.fullName} · CCCD ${maskCccd(decoded.cccdNumber)}`,
                     })
                   }
                   if (outcome.status === 'INVALID' && outcome.message) {
@@ -205,6 +232,21 @@ export default function CheckIn() {
                 }}
                 readyCount={idCardReady}
                 showMissing={showMissingIdCard}
+                footer={
+                  needsIdCardConfirmation && (
+                    <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm font-medium text-amber-900">
+                      <Checkbox
+                        checked={idCardConfirmed}
+                        onCheckedChange={(checked) => setIdCardConfirmed(checked === true)}
+                        className="mt-0.5 border-amber-400 bg-white"
+                        aria-required
+                      />
+                      <span>
+                        Tôi đã đối chiếu CCCD bản gốc của khách <span className="text-red-500">*</span>
+                      </span>
+                    </label>
+                  )
+                }
               />
             </div>
           ) : (
@@ -246,10 +288,17 @@ export default function CheckIn() {
           {step === 1 ? (
             <StickyActionBar
               info={
-                <span className="inline-flex items-center gap-2">
-                  <Lock className="h-4 w-4 text-slate-500" />
-                  Ảnh CCCD chỉ dùng để lưu hồ sơ phiên thuê.
-                </span>
+                needsIdCardConfirmation && !idCardConfirmed ? (
+                  <span className="inline-flex items-center gap-2 text-amber-700">
+                    <TriangleAlert className="h-4 w-4 shrink-0 text-amber-500" />
+                    Cần xác nhận đã đối chiếu CCCD bản gốc để tiếp tục.
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-2">
+                    <Lock className="h-4 w-4 text-slate-500" />
+                    Ảnh CCCD chỉ dùng để lưu hồ sơ phiên thuê.
+                  </span>
+                )
               }
             >
               <Button asChild variant="ghost" className="h-11 rounded-xl px-5 font-semibold text-slate-800">

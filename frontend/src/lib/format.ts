@@ -19,6 +19,20 @@ export function formatDateTime(value: LocalDateTime | null | undefined): string 
   return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} · ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+/** `28/10/2026`, or `—` when missing. */
+export function formatDate(value: LocalDateTime | null | undefined): string {
+  const date = parseLocalDateTime(value)
+  if (!date) return '—'
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`
+}
+
+/** `28/10/2026 09:05` (no separator dot, for inline sentences), or `—` when missing. */
+export function formatDateTimeInline(value: LocalDateTime | null | undefined): string {
+  const date = parseLocalDateTime(value)
+  if (!date) return '—'
+  return `${formatDate(value)} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 /** `30/10 · 17:00`, or `—` when missing. */
 export function formatShortDateTime(value: LocalDateTime | null | undefined): string {
   const date = parseLocalDateTime(value)

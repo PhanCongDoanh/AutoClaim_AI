@@ -1,5 +1,5 @@
 import { Check, ScanFace } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { InAppCameraModal } from '@/components/inspection/InAppCameraModal'
 import { PhotoCaptureBox } from '@/components/inspection/PhotoCaptureBox'
 import { ANGLE_LABELS, ID_CARD_PHOTO_KEYS } from '@/components/inspection/photoAngles'
@@ -14,9 +14,11 @@ interface IdCardPhotosCardProps {
   readyCount: number
   /** Highlights missing photos after the user tried to continue. */
   showMissing: boolean
+  /** Extra content below the photos (e.g. the original-card confirmation checkbox). */
+  footer?: ReactNode
 }
 
-export function IdCardPhotosCard({ getSlot, onCapture, readyCount, showMissing }: IdCardPhotosCardProps) {
+export function IdCardPhotosCard({ getSlot, onCapture, readyCount, showMissing, footer }: IdCardPhotosCardProps) {
   const [cameraAngle, setCameraAngle] = useState<AngleCode | null>(null)
   const total = ID_CARD_PHOTO_KEYS.length
   const isComplete = readyCount === total
@@ -55,6 +57,7 @@ export function IdCardPhotosCard({ getSlot, onCapture, readyCount, showMissing }
       {showMissing && !isComplete && (
         <p className="px-5 pb-4 text-xs font-medium text-destructive">Vui lòng chụp đủ 2 mặt CCCD để tiếp tục.</p>
       )}
+      {footer && <div className="px-5 pb-5">{footer}</div>}
 
       {cameraAngle && (
         <InAppCameraModal

@@ -27,12 +27,12 @@ export const CCCD_INVALID_CARD_MESSAGE =
 export const CCCD_HARD_REJECT_MESSAGES = {
   LOAD_ERROR: CCCD_INVALID_CARD_MESSAGE,
   TOO_SMALL: CCCD_INVALID_CARD_MESSAGE,
-  FRONT_OCR_FAILED: CCCD_FRONT_INVALID_MESSAGE,
-  BACK_OCR_FAILED: CCCD_BACK_INVALID_MESSAGE,
 } as const
 
 export const CCCD_QR_SOFT_WARNING =
   'Không đọc được mã QR — vui lòng kiểm tra tay họ tên khách'
+
+export const CCCD_NEEDS_CONFIRMATION_MESSAGE = 'Hệ thống không tự xác minh được ảnh là CCCD'
 
 export interface CccdValidationResult {
   valid: boolean
@@ -40,7 +40,9 @@ export interface CccdValidationResult {
   message: string | null
   /** Non-blocking soft warning (e.g. QR not detected on CCCD_FRONT). */
   warning: string | null
-  reason?: 'LOAD_ERROR' | 'TOO_SMALL' | 'FRONT_OCR_FAILED' | 'BACK_OCR_FAILED'
+  /** Image accepted but not auto-verified (OCR mismatch/error); staff must confirm against the original card. */
+  needsConfirmation?: boolean
+  reason?: 'LOAD_ERROR' | 'TOO_SMALL' | 'FRONT_OCR_FAILED' | 'BACK_OCR_FAILED' | 'OCR_ERROR'
   qrInfo?: ParsedCccdInfo | null
   qrVerified?: boolean
 }
@@ -493,15 +495,17 @@ export async function validateCccdImage(
     }
   }
 
-  // Tier 2: Tesseract.js ('eng') OCR verification — blocks 100% of cars, landscapes, cartoons, screenshots
+  // Tier 2: Tesseract.js ('eng') OCR verification. A mismatch or OCR failure (offline, worker crash)
+  // is not a hard reject: the photo is kept and staff must confirm it against the original card.
   try {
     const ocrPassed = await verifyCccdByOcr(img, natW, natH, side)
     if (!ocrPassed) {
       return {
-        valid: false,
+        valid: true,
+        needsConfirmation: true,
         reason: side === 'CCCD_FRONT' ? 'FRONT_OCR_FAILED' : 'BACK_OCR_FAILED',
-        message: side === 'CCCD_FRONT' ? CCCD_FRONT_INVALID_MESSAGE : CCCD_BACK_INVALID_MESSAGE,
-        warning: null,
+        message: null,
+        warning: CCCD_NEEDS_CONFIRMATION_MESSAGE,
         qrInfo: null,
         qrVerified: false,
       }
@@ -509,10 +513,11 @@ export async function validateCccdImage(
   } catch (err) {
     console.error('[cccdValidator] Tesseract OCR error:', err)
     return {
-      valid: false,
-      reason: side === 'CCCD_FRONT' ? 'FRONT_OCR_FAILED' : 'BACK_OCR_FAILED',
-      message: side === 'CCCD_FRONT' ? CCCD_FRONT_INVALID_MESSAGE : CCCD_BACK_INVALID_MESSAGE,
-      warning: null,
+      valid: true,
+      needsConfirmation: true,
+      reason: 'OCR_ERROR',
+      message: null,
+      warning: CCCD_NEEDS_CONFIRMATION_MESSAGE,
       qrInfo: null,
       qrVerified: false,
     }

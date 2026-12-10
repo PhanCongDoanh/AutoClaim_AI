@@ -8,6 +8,7 @@ import { useHistoryStaff } from '@/hooks/useHistoryStaff'
 import { useHistorySummary } from '@/hooks/useHistorySummary'
 import { useInspectionHistory } from '@/hooks/useInspectionHistory'
 import type { AdminInspectionHistoryQuery, InspectionHistorySummaryQuery } from '@/types'
+import { CccdPurgeButton } from './CccdPurgeButton'
 import { AdminFiltersRow, HistoryFiltersBar } from './HistoryFilters'
 import { HistoryPagination } from './HistoryPagination'
 import { HistorySummaryCards } from './HistorySummaryCards'
@@ -80,7 +81,12 @@ export function HistoryListPage({ basePath, variant }: HistoryListPageProps) {
 
   return (
     <section className="space-y-7">
-      <PageHeader icon={HistoryIcon} title="Lịch sử thuê xe" description={DESCRIPTIONS[variant]} />
+      <PageHeader
+        icon={HistoryIcon}
+        title="Lịch sử thuê xe"
+        description={DESCRIPTIONS[variant]}
+        actions={isAdmin ? <CccdPurgeButton /> : undefined}
+      />
 
       {isAdmin && (
         <HistorySummaryCards

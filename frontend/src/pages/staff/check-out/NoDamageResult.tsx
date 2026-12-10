@@ -80,7 +80,7 @@ export function NoDamageResult({ session, onRefresh }: NoDamageResultProps) {
           {session.images.map((image, index) => (
             <li key={image.imageId} className="relative" title={`${index + 1}. ${ANGLE_LABELS[image.angleCode]}`}>
               <img
-                src={image.imageUrl}
+                src={image.imageUrl ?? undefined}
                 alt={ANGLE_LABELS[image.angleCode]}
                 className="aspect-[4/3] w-full rounded-lg border bg-muted object-cover"
                 loading="lazy"

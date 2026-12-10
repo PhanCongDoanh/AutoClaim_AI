@@ -4,7 +4,7 @@ import { AnnotatedImage, type DamageOverlay } from './AnnotatedImage'
 
 interface CompareSliderProps {
   checkInUrl: string | null
-  checkOutUrl: string
+  checkOutUrl: string | null
   checkInBadge: string
   checkOutBadge: string
   overlays: DamageOverlay[]

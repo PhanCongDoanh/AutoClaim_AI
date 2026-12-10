@@ -6,7 +6,14 @@ import type { VehicleResponse } from './vehicle'
 export type AiStatus = 'PENDING' | 'PROCESSING' | 'DONE' | 'FAILED'
 
 /** Trạng thái tiền kiểm định góc chụp của từng slot ảnh (FAIL-CLOSED) */
-export type SlotValidationStatus = 'EMPTY' | 'VALIDATING' | 'VALID' | 'INVALID' | 'ERROR'
+export type SlotValidationStatus =
+  | 'EMPTY'
+  | 'VALIDATING'
+  | 'VALID'
+  | 'INVALID'
+  | 'ERROR'
+  /** CCCD photo accepted but not auto-verified; staff must confirm against the original card. */
+  | 'NEEDS_CONFIRMATION'
 
 export interface SlotValidationQualityDetails {
   blur_score?: number
@@ -84,7 +91,8 @@ export interface Damage {
 /** Mirrors `ImageResultDto`. `checkIn*` fields pair a check-out image with its check-in counterpart. */
 export interface ImageResult {
   imageId: UUID
-  imageUrl: string
+  /** Null once an ID card photo (CCCD_FRONT/BACK) was deleted under the retention policy. */
+  imageUrl: string | null
   checkInImageId: UUID | null
   checkInImageUrl: string | null
   angleCode: AngleCode
@@ -116,6 +124,14 @@ export interface SessionResultResponse {
   handoverNotes: string | null
   /** Set when the vehicle came back from maintenance with notes. */
   maintenanceNotes: string | null
+  /** When the booking's ID card photos were deleted for good; their `imageUrl` is then null. */
+  cccdPurgedAt: LocalDateTime | null
+  /** Admin "Giữ hồ sơ CCCD": the ID card photos are kept past the retention period. */
+  cccdHold: boolean
+  cccdHoldReason: string | null
+  cccdHoldByName: string | null
+  /** Check-out time + retention; null while held, while the rental is ongoing or once purged. */
+  cccdScheduledPurgeAt: LocalDateTime | null
   /** Sorted ANGLE_1..8 (CCCD_FRONT/BACK first for CHECK_IN); damages sorted by confidence, highest first. */
   images: ImageResult[]
 }
@@ -136,4 +152,27 @@ export interface AiProgress {
   error: string | null
   /** False when the AI service lost the session (restart) or is unreachable: only `status` is reliable. */
   live: boolean
+}
+
+/** Mirrors `CccdStatusDto` (`POST`/`DELETE /api/admin/bookings/{bookingId}/cccd-hold`). */
+export interface CccdStatus {
+  bookingId: UUID
+  cccdPurgedAt: LocalDateTime | null
+  cccdHold: boolean
+  cccdHoldReason: string | null
+  cccdHoldByName: string | null
+  cccdHoldAt: LocalDateTime | null
+  cccdScheduledPurgeAt: LocalDateTime | null
+}
+
+/** Mirrors `CccdPurgeResultDto` (`POST /api/admin/cccd-retention/run`). */
+export interface CccdPurgeResult {
+  /** Expired bookings selected in this run. */
+  checked: number
+  /** Bookings whose ID card photos are now all deleted. */
+  purgedBookings: number
+  /** Photos deleted (and verified gone) in this run. */
+  purgedImages: number
+  /** Bookings with a photo that could not be deleted; retried on the next run. */
+  failed: number
 }

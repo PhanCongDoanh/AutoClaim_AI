@@ -1,5 +1,7 @@
 import type {
   AdminInspectionHistoryQuery,
+  CccdPurgeResult,
+  CccdStatus,
   CreateStaffRequest,
   HistoryStaffOption,
   InspectionHistoryItem,
@@ -132,6 +134,24 @@ export const adminService = {
   /** Everyone who ran a check-out, soft-deleted users and admins included (`GET /admin/inspections/history/staff`). */
   async getHistoryStaff(): Promise<HistoryStaffOption[]> {
     const { data } = await axiosInstance.get<HistoryStaffOption[]>('/admin/inspections/history/staff')
+    return data
+  },
+
+  /** Deletes expired ID card photos now (`POST /admin/cccd-retention/run`), same as the daily job. */
+  async runCccdPurge(): Promise<CccdPurgeResult> {
+    const { data } = await axiosInstance.post<CccdPurgeResult>('/admin/cccd-retention/run')
+    return data
+  },
+
+  /** "Giữ hồ sơ CCCD" (`POST /admin/bookings/{id}/cccd-hold`); 409 once the photos are deleted. */
+  async holdCccd(bookingId: UUID, reason: string): Promise<CccdStatus> {
+    const { data } = await axiosInstance.post<CccdStatus>(`/admin/bookings/${bookingId}/cccd-hold`, { reason })
+    return data
+  },
+
+  /** "Bỏ giữ hồ sơ" (`DELETE /admin/bookings/{id}/cccd-hold`). */
+  async releaseCccdHold(bookingId: UUID): Promise<CccdStatus> {
+    const { data } = await axiosInstance.delete<CccdStatus>(`/admin/bookings/${bookingId}/cccd-hold`)
     return data
   },
 }
