@@ -2,6 +2,7 @@ package com.autoclaim.api.controller.admin;
 
 import com.autoclaim.api.dto.request.CreateStaffRequest;
 import com.autoclaim.api.dto.request.UpdateStaffRequest;
+import com.autoclaim.api.dto.response.StaffEmailPolicyResponseDto;
 import com.autoclaim.api.dto.response.StaffResponseDto;
 import com.autoclaim.api.dto.response.VehicleResponseDto;
 import com.autoclaim.api.entity.enums.AngleCode;
@@ -47,6 +48,12 @@ public class AdminController {
     @GetMapping("/staff")
     public ResponseEntity<List<StaffResponseDto>> getStaff() {
         return ResponseEntity.ok(adminService.getAllStaff());
+    }
+
+    @Operation(summary = "Get allowed email domains for staff accounts", description = "Returns configured email domains permitted when creating staff accounts.")
+    @GetMapping("/staff/email-policy")
+    public ResponseEntity<StaffEmailPolicyResponseDto> getStaffEmailPolicy() {
+        return ResponseEntity.ok(adminService.getStaffEmailPolicy());
     }
 
     @Operation(summary = "List all active vehicles", description = "Returns all vehicles where isDeleted = false.")
