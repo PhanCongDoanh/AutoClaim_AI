@@ -1,9 +1,14 @@
 package com.autoclaim.api;
 
+import com.autoclaim.api.config.CccdRetentionProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
+@EnableScheduling
+@EnableConfigurationProperties(CccdRetentionProperties.class)
 public class BackendApplication {
 
     public static void main(String[] args) {
