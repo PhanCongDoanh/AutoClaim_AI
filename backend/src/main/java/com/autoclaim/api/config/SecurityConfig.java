@@ -48,6 +48,9 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/api/vehicles/*/maintenance").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/vehicles/*/complete-maintenance").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/admin/cccd-retention/run").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/admin/bookings/*/cccd-hold").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/api/admin/bookings/*/cccd-hold").hasRole("ADMIN")
                         .anyRequest().permitAll());
 
         return http.build();
