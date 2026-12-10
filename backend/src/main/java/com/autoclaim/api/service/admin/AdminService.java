@@ -2,6 +2,7 @@ package com.autoclaim.api.service.admin;
 
 import com.autoclaim.api.dto.request.CreateStaffRequest;
 import com.autoclaim.api.dto.request.UpdateStaffRequest;
+import com.autoclaim.api.dto.response.StaffEmailPolicyResponseDto;
 import com.autoclaim.api.dto.response.StaffResponseDto;
 import com.autoclaim.api.dto.response.VehicleResponseDto;
 import com.autoclaim.api.entity.Role;
@@ -20,6 +21,7 @@ import com.autoclaim.api.repository.VehicleReferenceImageRepository;
 import com.autoclaim.api.repository.VehicleRepository;
 import com.autoclaim.api.service.S3StorageService;
 import com.autoclaim.api.service.VehicleService;
+import com.autoclaim.api.validation.StaffEmailDomainPolicy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -50,6 +52,11 @@ public class AdminService {
     private final VehicleReferenceImageRepository vehicleReferenceImageRepository;
     private final PasswordEncoder passwordEncoder;
     private final S3StorageService s3StorageService;
+    private final StaffEmailDomainPolicy staffEmailDomainPolicy;
+
+    public StaffEmailPolicyResponseDto getStaffEmailPolicy() {
+        return new StaffEmailPolicyResponseDto(staffEmailDomainPolicy.getAllowedDomains());
+    }
 
     public List<StaffResponseDto> getAllStaff() {
         return userRepository.findByIsDeletedFalseOrderByCreatedAtDesc()
@@ -231,7 +238,7 @@ public class AdminService {
 
     @Transactional
     public StaffResponseDto createStaff(CreateStaffRequest request) {
-        String email = request.email().trim().toLowerCase();
+        String email = staffEmailDomainPolicy.validateAndNormalize(request.email());
         if (userRepository.existsByEmail(email)) {
             throw new BadRequestException("User with email '%s' already exists".formatted(email));
         }
