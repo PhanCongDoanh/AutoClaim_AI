@@ -28,3 +28,8 @@ export interface UpdateStaffRequest {
   phone?: string
   roleName?: RoleName
 }
+
+/** Mirrors `StaffEmailPolicyResponseDto` (`GET /api/admin/staff/email-policy`). */
+export interface StaffEmailPolicyResponse {
+  allowedDomains: string[]
+}
