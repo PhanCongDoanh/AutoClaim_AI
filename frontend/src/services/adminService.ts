@@ -9,6 +9,7 @@ import type {
   InspectionHistorySummaryQuery,
   MessageResponse,
   PageResponse,
+  StaffEmailPolicyResponse,
   StaffResponse,
   UpdateStaffRequest,
   UUID,
@@ -97,6 +98,11 @@ export const adminService = {
 
   async getStaff(): Promise<StaffResponse[]> {
     const { data } = await axiosInstance.get<StaffResponse[]>('/admin/staff')
+    return data
+  },
+
+  async getStaffEmailPolicy(): Promise<StaffEmailPolicyResponse> {
+    const { data } = await axiosInstance.get<StaffEmailPolicyResponse>('/admin/staff/email-policy')
     return data
   },
 

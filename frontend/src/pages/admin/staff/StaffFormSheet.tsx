@@ -13,7 +13,7 @@ import {
   Sparkles,
   type LucideIcon,
 } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { FormField } from '@/components/ui/form-field'
@@ -29,16 +29,18 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { evaluatePassword, generateStrongPassword, PASSWORD_MAX_LENGTH } from '@/lib/passwordPolicy'
+import { validateStaffEmail } from '@/lib/staffEmailPolicy'
 import { cn } from '@/lib/utils'
 import { adminService } from '@/services/adminService'
 import { getErrorMessage, getFieldErrors } from '@/services/apiClient'
 import type { RoleName, StaffResponse } from '@/types'
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 /** Vietnamese mobile/landline: 10 digits starting with 0, spaces allowed while typing. */
 const PHONE_PATTERN = /^0\d{9}$/
 /** AdminService rejects duplicates with "User with email '…' already exists". */
 const DUPLICATE_EMAIL_MESSAGE = /already exists/i
+/** AdminService rejects disallowed domains with "Email phải thuộc tên miền @…". */
+const EMAIL_DOMAIN_ERROR_MESSAGE = /^Email phải thuộc tên miền /i
 
 const ROLE_OPTIONS: ReadonlyArray<{ value: RoleName; label: string; description: string; icon: LucideIcon; iconClass: string }> = [
   { value: 'STAFF', label: 'Nhân viên', description: 'Check-in, check-out, bảo trì', icon: CircleCheck, iconClass: 'text-brand-600' },
@@ -97,6 +99,24 @@ function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: S
   const [roleName, setRoleName] = useState<RoleName>(staff?.roleName ?? 'STAFF')
   const [errors, setErrors] = useState<FormErrors>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [allowedEmailDomains, setAllowedEmailDomains] = useState<string[]>([])
+
+  useEffect(() => {
+    if (isEdit) return
+    let active = true
+    adminService
+      .getStaffEmailPolicy()
+      .then((policy) => {
+        if (!active) return
+        setAllowedEmailDomains(policy.allowedDomains)
+      })
+      .catch(() => {
+        // Backend still enforces the policy on submit if the policy endpoint fails to load.
+      })
+    return () => {
+      active = false
+    }
+  }, [isEdit])
 
   const passwordEvaluation = evaluatePassword(password, email, fullName)
   const showPasswordChecklistErrors = passwordTouched || password.length > 0
@@ -125,8 +145,8 @@ function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: S
     const normalizedPhone = phone.replace(/\s+/g, '')
     if (!fullName.trim()) next.fullName = 'Vui lòng nhập họ và tên.'
     if (!isEdit) {
-      if (!email.trim()) next.email = 'Vui lòng nhập email.'
-      else if (!EMAIL_PATTERN.test(email.trim())) next.email = 'Email không hợp lệ.'
+      const emailError = validateStaffEmail(email, allowedEmailDomains)
+      if (emailError) next.email = emailError
       if (!passwordEvaluation.isValid) {
         next.password = passwordEvaluation.firstError ?? 'Mật khẩu chưa đạt yêu cầu bảo mật.'
       }
@@ -164,6 +184,8 @@ function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: S
       const fieldErrors = getFieldErrors(err)
       if (DUPLICATE_EMAIL_MESSAGE.test(message)) {
         setErrors((prev) => ({ ...prev, email: 'Email này đã được dùng cho một tài khoản khác.' }))
+      } else if (EMAIL_DOMAIN_ERROR_MESSAGE.test(message)) {
+        setErrors((prev) => ({ ...prev, email: message }))
       } else if (Object.keys(fieldErrors).length > 0) {
         setErrors((prev) => ({ ...prev, ...fieldErrors }))
       } else {
@@ -214,8 +236,15 @@ function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: S
                 onChange={(event) => {
                   const value = event.target.value
                   setEmail(value)
-                  clearError('email')
+                  if (!isEdit) {
+                    setErrors((prev) => ({ ...prev, email: validateStaffEmail(value, allowedEmailDomains) }))
+                  }
                   syncPasswordError(password, value, fullName)
+                }}
+                onBlur={() => {
+                  if (!isEdit) {
+                    setErrors((prev) => ({ ...prev, email: validateStaffEmail(email, allowedEmailDomains) }))
+                  }
                 }}
               />
             )}
