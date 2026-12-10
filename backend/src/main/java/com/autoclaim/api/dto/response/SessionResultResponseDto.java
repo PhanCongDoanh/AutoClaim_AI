@@ -39,6 +39,14 @@ public record SessionResultResponseDto(
         String handoverNotes,
         /** {@code bookings.maintenance_notes} (set when the vehicle came back from maintenance); may be null. */
         String maintenanceNotes,
+        /** When the booking's ID card photos were deleted (their {@code imageUrl} is then null); null otherwise. */
+        LocalDateTime cccdPurgedAt,
+        /** Admin "Giữ hồ sơ CCCD": the photos are kept past retention while true. */
+        boolean cccdHold,
+        String cccdHoldReason,
+        String cccdHoldByName,
+        /** Check-out time + retention; null while held, while the rental is ongoing or once purged. */
+        LocalDateTime cccdScheduledPurgeAt,
         List<ImageResultDto> images
 ) {
 }
