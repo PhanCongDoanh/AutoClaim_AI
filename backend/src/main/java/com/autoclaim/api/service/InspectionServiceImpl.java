@@ -36,6 +36,9 @@ import com.autoclaim.api.repository.RenterRepository;
 import com.autoclaim.api.repository.UserRepository;
 import com.autoclaim.api.repository.VehicleReferenceImageRepository;
 import com.autoclaim.api.repository.VehicleRepository;
+import com.autoclaim.api.config.CccdRetentionProperties;
+import com.autoclaim.api.exception.GoneException;
+import com.autoclaim.api.service.retention.CccdRetentionPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -114,6 +117,7 @@ public class InspectionServiceImpl implements InspectionService {
     private final AiServiceClient aiServiceClient;
     private final AiStatusUpdater aiStatusUpdater;
     private final VehicleReferenceImageRepository vehicleReferenceImageRepository;
+    private final CccdRetentionProperties cccdRetentionProperties;
 
     @Value("${app.env:production}")
     private String appEnv;
@@ -138,6 +142,9 @@ public class InspectionServiceImpl implements InspectionService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public InspectionResponseDto checkIn(CheckInRequest request, List<MultipartFile> images) {
+        if (request.expectedReturnAt() != null && !request.expectedReturnAt().isAfter(LocalDateTime.now())) {
+            throw new BadRequestException("Thời gian trả xe phải sau thời điểm hiện tại.");
+        }
         validateImages(images, CHECK_IN_ANGLES.size(), "Check-in");
 
         Vehicle vehicle = vehicleRepository.findByVehicleIdAndIsDeletedFalse(request.vehicleId())
@@ -406,6 +413,12 @@ public class InspectionServiceImpl implements InspectionService {
                 ? inspectionSessionRepository.findFirstByBooking_BookingIdAndSessionTypeOrderByCreatedAtDesc(
                         booking.getBookingId(), SessionType.CHECK_IN).orElse(null)
                 : session;
+        LocalDateTime checkOutAt = isCheckOut
+                ? session.getCreatedAt()
+                : inspectionSessionRepository.findFirstByBooking_BookingIdAndSessionTypeOrderByCreatedAtDesc(
+                        booking.getBookingId(), SessionType.CHECK_OUT)
+                        .map(InspectionSession::getCreatedAt)
+                        .orElse(null);
 
         // angleCode -> check-in image, so each check-out image can be compared with its counterpart
         Map<AngleCode, InspectionImage> checkInImageByAngle = new EnumMap<>(AngleCode.class);
@@ -462,6 +475,12 @@ public class InspectionServiceImpl implements InspectionService {
                         : null)
                 .handoverNotes(booking.getHandoverNotes())
                 .maintenanceNotes(booking.getMaintenanceNotes())
+                .cccdPurgedAt(booking.getCccdPurgedAt())
+                .cccdHold(booking.isCccdHold())
+                .cccdHoldReason(booking.getCccdHoldReason())
+                .cccdHoldByName(booking.getCccdHoldBy() != null ? booking.getCccdHoldBy().getName() : null)
+                .cccdScheduledPurgeAt(CccdRetentionPolicy.scheduledPurgeAt(booking.getStatus(), checkOutAt,
+                        booking.isCccdHold(), booking.getCccdPurgedAt(), cccdRetentionProperties.retention()))
                 .images(imageResults)
                 .build();
     }
@@ -529,6 +548,9 @@ public class InspectionServiceImpl implements InspectionService {
     public String getImageUrl(UUID imageId) {
         InspectionImage image = inspectionImageRepository.findById(imageId)
                 .orElseThrow(() -> new ResourceNotFoundException("InspectionImage", imageId));
+        if (image.getPurgedAt() != null) {
+            throw new GoneException("Ảnh CCCD đã được xoá vĩnh viễn theo chính sách lưu trữ dữ liệu cá nhân.");
+        }
         if (!StringUtils.hasText(image.getImageUrl())) {
             throw new ResourceNotFoundException("Image URL for InspectionImage", imageId);
         }
@@ -752,7 +774,11 @@ public class InspectionServiceImpl implements InspectionService {
             final MultipartFile file = files.get(idx);
 
             uploadFutures.add(CompletableFuture.runAsync(() -> {
-                String imageUrl = s3StorageService.uploadFile(file, folder);
+                // ID card photos are personal data: no CDN / browser copy may outlive their deletion
+                String cacheControl = CccdRetentionPolicy.isIdCardAngle(angle)
+                        ? S3StorageService.CACHE_NO_STORE
+                        : S3StorageService.CACHE_PUBLIC_ONE_DAY;
+                String imageUrl = s3StorageService.uploadFile(file, folder, cacheControl);
                 uploadedUrls.add(imageUrl);
 
                 SlotValidationResponseDto val = validationResults != null ? validationResults.get(angle) : null;
