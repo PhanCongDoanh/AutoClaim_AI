@@ -6,8 +6,8 @@ import { inspectionService } from '@/services/inspectionService'
 import { ANGLE_LABELS } from '@/components/inspection/photoAngles'
 import type { ParsedCccdInfo } from '@/utils/cccdQrParser'
 import {
-  CCCD_BACK_INVALID_MESSAGE,
-  CCCD_FRONT_INVALID_MESSAGE,
+  CCCD_INVALID_CARD_MESSAGE,
+  CCCD_NEEDS_CONFIRMATION_MESSAGE,
   validateCccdImage,
   type CccdValidationResult,
 } from '@/utils/cccdValidator'
@@ -163,6 +163,8 @@ export interface CaptureOutcome {
   qrInfo?: ParsedCccdInfo | null
   /** Decoded CCCD QR info returned when `CCCD_FRONT` contains a valid chip QR code. */
   cccdData?: ParsedCccdInfo | null
+  /** CCCD photo was accepted (`status: 'VALID'`) but the slot is `NEEDS_CONFIRMATION`. */
+  needsConfirmation?: boolean
 }
 
 export const EMPTY_PHOTO_SLOT: PhotoSlot = {
@@ -177,7 +179,12 @@ export const EMPTY_PHOTO_SLOT: PhotoSlot = {
 export function isSlotReady(slot: PhotoSlot | undefined, isIdCard = false): boolean {
   if (!slot?.photo || slot.isCompressing) return false
   if (isIdCard) {
-    return Boolean(slot.photo) && !slot.isCompressing && !slot.error && slot.status === 'VALID'
+    return (
+      Boolean(slot.photo) &&
+      !slot.isCompressing &&
+      !slot.error &&
+      (slot.status === 'VALID' || slot.status === 'NEEDS_CONFIRMATION')
+    )
   }
   // Strict FAIL-CLOSED: Vehicle angles MUST have status 'VALID'
   return slot.status === 'VALID'
@@ -254,14 +261,15 @@ export function usePhotoCapture() {
         // 2. CCCD validation (zxing-wasm QR + Tesseract OCR) with 8000ms Promise.race timeout
         let decodedQrInfo: ParsedCccdInfo | null = null
         let cccdSoftWarning: string | null = null
+        let cccdNeedsConfirmation = false
         if (key === 'CCCD_FRONT' || key === 'CCCD_BACK') {
           if (context?.source !== 'QR_CODE') {
-            const defaultRejectMsg =
-              key === 'CCCD_FRONT' ? CCCD_FRONT_INVALID_MESSAGE : CCCD_BACK_INVALID_MESSAGE
+            // A timeout means OCR did not finish (load/size checks run first), so treat it like an OCR error.
             const timeoutFallback: CccdValidationResult = {
-              valid: false,
-              message: defaultRejectMsg,
-              warning: null,
+              valid: true,
+              needsConfirmation: true,
+              message: null,
+              warning: CCCD_NEEDS_CONFIRMATION_MESSAGE,
               qrInfo: null,
               qrVerified: false,
             }
@@ -276,7 +284,7 @@ export function usePhotoCapture() {
             }
 
             if (!cccdCheck.valid) {
-              const msg = cccdCheck.message || defaultRejectMsg
+              const msg = cccdCheck.message || CCCD_INVALID_CARD_MESSAGE
               finalized = true
               updateSlot(key, {
                 isCompressing: false,
@@ -292,6 +300,7 @@ export function usePhotoCapture() {
               decodedQrInfo = cccdCheck.qrInfo
             }
             cccdSoftWarning = cccdCheck.warning
+            cccdNeedsConfirmation = Boolean(cccdCheck.needsConfirmation)
           }
         }
 
@@ -372,7 +381,7 @@ export function usePhotoCapture() {
           updateSlot(key, {
             photo: photoObj,
             isCompressing: false,
-            status: 'VALID',
+            status: cccdNeedsConfirmation ? 'NEEDS_CONFIRMATION' : 'VALID',
             error: null,
             warning: cccdSoftWarning,
             validationResult: null,
@@ -385,6 +394,7 @@ export function usePhotoCapture() {
             warning: cccdSoftWarning,
             qrInfo: decodedQrInfo,
             cccdData: decodedQrInfo,
+            needsConfirmation: cccdNeedsConfirmation,
           }
         }
 

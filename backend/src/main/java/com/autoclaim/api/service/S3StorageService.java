@@ -16,6 +16,9 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 import java.io.IOException;
@@ -51,10 +54,32 @@ public class S3StorageService {
     @Value("${s3.public-url:}")
     private String publicUrl;
 
+    /** Default for vehicle photos: CDN / browsers may cache them for a day. */
+    public static final String CACHE_PUBLIC_ONE_DAY = "public, max-age=86400";
+
+    /**
+     * For personal data (ID card photos): nothing may keep a copy, so a deleted object really disappears instead of
+     * being served from the CDN / browser cache for up to a day.
+     */
+    public static final String CACHE_NO_STORE = "no-store";
+
+    /** Outcome of {@link #deleteAndVerify(String)}. */
+    public enum DeleteResult {
+        /** The object is gone (HeadObject returned 404 / NoSuchKey). */
+        DELETED,
+        /** Not confirmed (storage error, object still there, unexpected status, or URL outside this bucket). */
+        FAILED
+    }
+
     /**
      * Uploads a file to the configured bucket under {@code folder/} and returns its public URL.
      */
     public String uploadFile(MultipartFile file, String folder) {
+        return uploadFile(file, folder, CACHE_PUBLIC_ONE_DAY);
+    }
+
+    /** Same as {@link #uploadFile(MultipartFile, String)} with an explicit {@code Cache-Control} header. */
+    public String uploadFile(MultipartFile file, String folder, String cacheControl) {
         if (file == null || file.isEmpty()) {
             throw new BadRequestException("Cannot upload an empty file");
         }
@@ -68,7 +93,7 @@ public class S3StorageService {
                 .bucket(bucketName)
                 .key(key)
                 .contentType(contentType)
-                .cacheControl("public, max-age=86400")
+                .cacheControl(StringUtils.hasText(cacheControl) ? cacheControl : CACHE_PUBLIC_ONE_DAY)
                 .build();
 
         try (InputStream in = file.getInputStream()) {
@@ -94,7 +119,7 @@ public class S3StorageService {
                 .bucket(bucketName)
                 .key(key)
                 .contentType(StringUtils.hasText(contentType) ? contentType : "image/jpeg")
-                .cacheControl("public, max-age=86400")
+                .cacheControl(CACHE_PUBLIC_ONE_DAY)
                 .build();
         try {
             s3Client.putObject(request, RequestBody.fromBytes(data));
@@ -149,6 +174,60 @@ public class S3StorageService {
         } catch (SdkException ex) {
             log.warn("Failed to delete orphaned object '{}' from bucket '{}': {}", key, bucketName, ex.getMessage());
         }
+    }
+
+    /**
+     * Deletes an object of this bucket and verifies it is gone: after DeleteObject, HeadObject must answer 404
+     * (NoSuchKey). An object that is already missing counts as deleted, so this is safe to retry. Any other
+     * outcome (storage error, object still present, 403 or another status) is {@link DeleteResult#FAILED} so the
+     * caller keeps the record and tries again later. Never throws. The object key / URL is not logged (it is
+     * personal data for ID card photos); {@code logRef} identifies the object in the log instead.
+     */
+    public DeleteResult deleteAndVerify(String url, String logRef) {
+        String key = extractKey(url);
+        if (key == null) {
+            log.warn("Storage delete [{}]: URL is not an object of bucket '{}', cannot delete", logRef, bucketName);
+            return DeleteResult.FAILED;
+        }
+        try {
+            s3Client.deleteObject(DeleteObjectRequest.builder().bucket(bucketName).key(key).build());
+        } catch (S3Exception ex) {
+            if (ex.statusCode() != 404) {
+                log.warn("Storage delete [{}]: DeleteObject failed, HTTP {} ({})", logRef, ex.statusCode(),
+                        errorCode(ex));
+                return DeleteResult.FAILED;
+            }
+            // 404 on delete: already gone, still verified below
+        } catch (SdkException ex) {
+            log.warn("Storage delete [{}]: DeleteObject failed: {}", logRef, ex.getMessage());
+            return DeleteResult.FAILED;
+        }
+
+        try {
+            s3Client.headObject(HeadObjectRequest.builder().bucket(bucketName).key(key).build());
+            log.warn("Storage delete [{}]: HeadObject after delete returned HTTP 200, object still exists", logRef);
+            return DeleteResult.FAILED;
+        } catch (NoSuchKeyException ex) {
+            log.info("Storage delete [{}]: HeadObject after delete returned HTTP {} (NoSuchKey), deleted", logRef,
+                    ex.statusCode());
+            return DeleteResult.DELETED;
+        } catch (S3Exception ex) {
+            if (ex.statusCode() == 404) {
+                log.info("Storage delete [{}]: HeadObject after delete returned HTTP 404, deleted", logRef);
+                return DeleteResult.DELETED;
+            }
+            // Deliberately not treated as deleted (e.g. 403): needs a human look at the log
+            log.warn("Storage delete [{}]: HeadObject after delete returned HTTP {} ({}), NOT counted as deleted",
+                    logRef, ex.statusCode(), errorCode(ex));
+            return DeleteResult.FAILED;
+        } catch (SdkException ex) {
+            log.warn("Storage delete [{}]: HeadObject after delete failed: {}", logRef, ex.getMessage());
+            return DeleteResult.FAILED;
+        }
+    }
+
+    private static String errorCode(S3Exception ex) {
+        return ex.awsErrorDetails() != null ? ex.awsErrorDetails().errorCode() : "no error code";
     }
 
     public void deleteOnRollback(String url) {

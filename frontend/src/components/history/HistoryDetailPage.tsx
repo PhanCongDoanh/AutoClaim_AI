@@ -6,7 +6,7 @@ import { Card } from '@/components/ui/card'
 import { CarIllustration } from '@/components/vehicle/CarIllustration'
 import { useSessionResults } from '@/hooks/useSessionResults'
 import { formatDateTime } from '@/lib/format'
-import type { SessionResultResponse } from '@/types'
+import type { CccdStatus, SessionResultResponse } from '@/types'
 import { useReportDownload } from '@/pages/staff/check-out/useReportDownload'
 import { AiResultCard } from './detail/AiResultCard'
 import { AnglePairGrid } from './detail/AnglePairGrid'
@@ -15,7 +15,7 @@ import type { HistoryBasePath, HistoryDetailLocationState } from './historyQuery
 
 /**
  * Mockup S3: read-only record of one returned rental (`${basePath}/:checkOutSessionId`), shared by the staff and
- * admin pages. No action besides downloading the report; anything added here shows up on both sides.
+ * admin pages. Actions: downloading the report (both) and holding the ID card photos (admin only).
  */
 export function HistoryDetailPage({ basePath }: { basePath: HistoryBasePath }) {
   const { checkOutSessionId } = useParams()
@@ -62,7 +62,20 @@ export function HistoryDetailPage({ basePath }: { basePath: HistoryBasePath }) {
           onRetry={session ? undefined : results.refetch}
         />
       ) : (
-        <HistoryRecord session={session} />
+        <HistoryRecord
+          session={session}
+          canManageCccdHold={basePath === '/admin/history'}
+          onCccdStatusChange={(status: CccdStatus) =>
+            results.mutate((data) => ({
+              ...data,
+              cccdPurgedAt: status.cccdPurgedAt,
+              cccdHold: status.cccdHold,
+              cccdHoldReason: status.cccdHoldReason,
+              cccdHoldByName: status.cccdHoldByName,
+              cccdScheduledPurgeAt: status.cccdScheduledPurgeAt,
+            }))
+          }
+        />
       )}
     </section>
   )
@@ -78,7 +91,13 @@ function DownloadReportButton({ session }: { session: SessionResultResponse }) {
   )
 }
 
-function HistoryRecord({ session }: { session: SessionResultResponse }) {
+interface HistoryRecordProps {
+  session: SessionResultResponse
+  canManageCccdHold: boolean
+  onCccdStatusChange: (status: CccdStatus) => void
+}
+
+function HistoryRecord({ session, canManageCccdHold, onCccdStatusChange }: HistoryRecordProps) {
   return (
     <>
       <div className="grid gap-4 lg:grid-cols-3">
@@ -102,7 +121,11 @@ function HistoryRecord({ session }: { session: SessionResultResponse }) {
         <AnglePairGrid session={session} />
         <div className="space-y-6">
           <AiResultCard session={session} />
-          <IdCardPhotosCard checkInSessionId={session.checkInSessionId} />
+          <IdCardPhotosCard
+            session={session}
+            canManageHold={canManageCccdHold}
+            onCccdStatusChange={onCccdStatusChange}
+          />
           {session.handoverNotes && <NoteCard title="Ghi chú bàn giao" text={session.handoverNotes} />}
           {session.maintenanceNotes && <NoteCard title="Ghi chú sửa chữa" text={session.maintenanceNotes} />}
         </div>

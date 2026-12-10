@@ -1,4 +1,4 @@
-import { Camera, Check, Eye, Loader2, RotateCcw, TriangleAlert, X } from 'lucide-react'
+import { Camera, Check, Eye, Info, Loader2, RotateCcw, TriangleAlert, X } from 'lucide-react'
 import { useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { ImageSourceActionMenu } from '@/components/inspection/ImageSourceActionMenu'
 import { Button } from '@/components/ui/button'
@@ -29,6 +29,11 @@ interface PhotoCaptureBoxProps {
   onOpenCamera?: () => void
 }
 
+/** Phones / tablets: where picking from the gallery or the system camera can leave a copy on the device. */
+function isTouchDevice(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true
+}
+
 function formatTime(date: Date): string {
   return date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
 }
@@ -49,13 +54,17 @@ export function PhotoCaptureBox({
   const fallbackCameraInputRef = useRef<HTMLInputElement>(null)
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isEnlarged, setIsEnlarged] = useState(false)
+  /** Last photo came from the gallery or the system camera app (which may keep a copy in the phone's gallery). */
+  const [isFromOutsideApp, setIsFromOutsideApp] = useState(false)
   const { photo, isCompressing, status, validationResult, error, warning } = slot
 
   const isValidating = isCompressing || status === 'VALIDATING'
   const isValid = status === 'VALID'
   const isInvalid = status === 'INVALID'
   const isError = status === 'ERROR'
-  const isReady = variant === 'document' ? Boolean(photo) && !isValidating && !error && isValid : isValid
+  const needsConfirmation = variant === 'document' && status === 'NEEDS_CONFIRMATION'
+  const isReady =
+    variant === 'document' ? Boolean(photo) && !isValidating && !error && (isValid || needsConfirmation) : isValid
 
   function openSourceMenu() {
     if (disabled || isValidating) return
@@ -64,6 +73,7 @@ export function PhotoCaptureBox({
 
   function handleCameraChoice() {
     if (onOpenCamera) {
+      setIsFromOutsideApp(false)
       onOpenCamera()
       return
     }
@@ -73,7 +83,15 @@ export function PhotoCaptureBox({
   function handleFallbackCameraChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (file) onSelect(file)
+    if (file) {
+      setIsFromOutsideApp(true)
+      onSelect(file)
+    }
+  }
+
+  function handleSelectFromLibrary(file: File) {
+    setIsFromOutsideApp(true)
+    onSelect(file)
   }
 
   const isCheckIn = sessionType === 'CHECK_IN'
@@ -89,7 +107,10 @@ export function PhotoCaptureBox({
         variant === 'document'
           ? 'aspect-[1.6] rounded-xl border-2 bg-[#f5f7fb] p-3'
           : 'aspect-[16/10] bg-[#f4f6fa]',
-        variant === 'document' && (photo ? 'border-solid border-emerald-200 p-1.5' : 'border-dashed border-slate-200'),
+        variant === 'document' &&
+          (photo
+            ? cn('border-solid p-1.5', needsConfirmation ? 'border-amber-400' : 'border-emerald-200')
+            : 'border-dashed border-slate-200'),
         !photo && 'enabled:hover:bg-[#edf2fc]',
         !photo && variant === 'document' && 'enabled:hover:border-brand-500/40',
         error && !photo && 'border-red-300 bg-red-50/60',
@@ -215,7 +236,7 @@ export function PhotoCaptureBox({
         open={isMenuOpen}
         onOpenChange={setIsMenuOpen}
         title={label}
-        onSelectFile={onSelect}
+        onSelectFile={handleSelectFromLibrary}
         onOpenCamera={handleCameraChoice}
       />
       <input
@@ -235,10 +256,21 @@ export function PhotoCaptureBox({
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <p className="text-[14px] font-semibold text-slate-800">{label}</p>
-          {isReady && <CapturedBadge label={isFromQr ? 'Đã chụp (Từ QR Code)' : 'Đã chụp'} />}
+          {isReady && (
+            <CapturedBadge
+              label={needsConfirmation ? 'Cần đối chiếu' : isFromQr ? 'Đã chụp (Từ QR Code)' : 'Đã chụp'}
+              tone={needsConfirmation ? 'warning' : 'success'}
+            />
+          )}
         </div>
         {frame}
         {sourceMenu}
+        {photo && isFromOutsideApp && isTouchDevice() && (
+          <p className="flex items-start gap-1.5 text-[11px] leading-snug text-slate-500">
+            <Info className="mt-px h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span>Nên dùng camera trong ứng dụng để ảnh CCCD không lưu vào thư viện ảnh của máy.</span>
+          </p>
+        )}
         {(error || warning || photo) && (
           <div className="space-y-1.5">
             <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
@@ -372,10 +404,19 @@ export function PhotoCaptureBox({
   )
 }
 
-function CapturedBadge({ label = 'Đã chụp' }: { label?: string }) {
+function CapturedBadge({ label = 'Đã chụp', tone = 'success' }: { label?: string; tone?: 'success' | 'warning' }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
-      <Check className="h-3 w-3 shrink-0" strokeWidth={3} />
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold',
+        tone === 'warning' ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700',
+      )}
+    >
+      {tone === 'warning' ? (
+        <TriangleAlert className="h-3 w-3 shrink-0" />
+      ) : (
+        <Check className="h-3 w-3 shrink-0" strokeWidth={3} />
+      )}
       {label}
     </span>
   )

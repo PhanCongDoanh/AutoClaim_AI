@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { FormField } from '@/components/ui/form-field'
 import { Input, Textarea } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import type { ParsedCccdInfo } from '@/utils/cccdQrParser'
+import { maskCccd, type ParsedCccdInfo } from '@/utils/cccdQrParser'
 import { toDateTimeLocal, type RenterFormErrors, type RenterFormValues } from './renterForm'
 import { CHECK_IN_CARD_CLASS, CHECK_IN_INPUT_CLASS, SectionCardHeader } from './SectionCardHeader'
 
@@ -14,6 +14,8 @@ interface RenterInfoCardProps {
   values: RenterFormValues
   errors: RenterFormErrors
   onChange: <K extends keyof RenterFormValues>(field: K, value: RenterFormValues[K]) => void
+  /** Validates the expected return time when the field loses focus. */
+  onExpectedReturnBlur?: () => void
   /** Decoded CCCD info (from QR scanner modal OR auto-decoded when uploading CCCD_FRONT). */
   scannedCccd?: ParsedCccdInfo | null
   /** Called whenever QR scanner decodes CCCD info. */
@@ -29,11 +31,12 @@ export function RenterInfoCard({
   values,
   errors,
   onChange,
+  onExpectedReturnBlur,
   scannedCccd: controlledScannedCccd,
   onCccdInfoDecoded,
   onCccdFrontCaptured,
 }: RenterInfoCardProps) {
-  const [minReturnAt] = useState(() => toDateTimeLocal(new Date()))
+  const [minReturnAt, setMinReturnAt] = useState(() => toDateTimeLocal(new Date()))
   const [isQrOpen, setIsQrOpen] = useState(false)
   const [localScannedCccd, setLocalScannedCccd] = useState<ParsedCccdInfo | null>(null)
   const scannedCccd = controlledScannedCccd ?? localScannedCccd
@@ -49,7 +52,7 @@ export function RenterInfoCard({
     toast.success('Đã quét CCCD thành công', {
       description: frontImageFile
         ? `${info.fullName} — Đã tự động lưu ảnh mặt trước CCCD.`
-        : `${info.fullName} (${info.cccdNumber})`,
+        : `${info.fullName} · CCCD ${maskCccd(info.cccdNumber)}`,
     })
   }
 
@@ -91,8 +94,7 @@ export function RenterInfoCard({
             <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
               <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" strokeWidth={3} />
               <span>
-                Đã quét QR: <strong>{scannedCccd.cccdNumber}</strong>
-                {scannedCccd.dob ? ` • Sinh ngày: ${scannedCccd.dob}` : ''}
+                Đã quét QR: <strong>{maskCccd(scannedCccd.cccdNumber)}</strong>
               </span>
             </div>
           )}
@@ -134,7 +136,9 @@ export function RenterInfoCard({
               min={minReturnAt}
               className={cn(CHECK_IN_INPUT_CLASS, 'pl-10')}
               value={values.expectedReturnAt}
+              onFocus={() => setMinReturnAt(toDateTimeLocal(new Date()))}
               onChange={(event) => onChange('expectedReturnAt', event.target.value)}
+              onBlur={onExpectedReturnBlur}
             />
           )}
         </FormField>

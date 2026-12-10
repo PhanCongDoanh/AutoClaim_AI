@@ -20,5 +20,11 @@ services:
       APP_AI_STATUS_URL: https://autoclaimai-production-0d77bc88.up.railway.app/api/ai/status
       APP_AI_VALIDATE_SLOT_URL: https://autoclaimai-production-0d77bc88.up.railway.app/api/ai/validate-slot
 
+      # Lưu trữ ảnh CCCD (bỏ comment để đổi; mặc định giữ 12 ngày sau khi trả xe, dọn lúc 03:00 hằng ngày)
+      # APP_CCCD_RETENTION: 3m              # demo: xoá sau 3 phút
+      # APP_CCCD_PURGE_CRON: "0 0 3 * * *"  # cron Spring (giây phút giờ ngày tháng thứ), giờ Việt Nam
+      # APP_CCCD_PURGE_ENABLED: "true"      # "false" = tắt lượt chạy theo lịch
+      # APP_CCCD_PURGE_ON_STARTUP: "true"   # "false" = tắt lượt chạy khi app khởi động
+
       # Giờ Việt Nam cho các mốc thời gian JVM tự sinh (created_at), khớp với expectedReturnAt do frontend gửi
       JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Ho_Chi_Minh -Djava.awt.headless=true -Xmx512m

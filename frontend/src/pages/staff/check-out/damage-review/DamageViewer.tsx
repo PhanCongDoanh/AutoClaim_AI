@@ -233,7 +233,7 @@ function AngleStrip({ session, selectedAngle, onSelect }: AngleStripProps) {
               )}
             >
               <img
-                src={image.imageUrl}
+                src={image.imageUrl ?? undefined}
                 alt=""
                 loading="lazy"
                 className="aspect-[4/3] w-full bg-muted object-cover"

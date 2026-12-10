@@ -31,7 +31,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-@ToString(exclude = {"vehicle", "renter", "createdBy"})
+@ToString(exclude = {"vehicle", "renter", "createdBy", "cccdHoldBy"})
 public class Booking {
 
     @Id
@@ -64,6 +64,25 @@ public class Booking {
 
     @Column(name = "maintenance_notes", columnDefinition = "TEXT")
     private String maintenanceNotes;
+
+    /** Admin "Giữ hồ sơ CCCD": the retention job skips this booking while true. */
+    @Builder.Default
+    @Column(name = "cccd_hold", nullable = false)
+    private boolean cccdHold = false;
+
+    @Column(name = "cccd_hold_reason", length = 255)
+    private String cccdHoldReason;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "cccd_hold_by")
+    private User cccdHoldBy;
+
+    @Column(name = "cccd_hold_at")
+    private LocalDateTime cccdHoldAt;
+
+    /** Set once both ID card photos of the booking were deleted from the bucket. */
+    @Column(name = "cccd_purged_at")
+    private LocalDateTime cccdPurgedAt;
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)

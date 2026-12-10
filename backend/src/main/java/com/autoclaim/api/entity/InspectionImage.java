@@ -65,6 +65,10 @@ public class InspectionImage {
     @Column(name = "error_code", length = 50)
     private String errorCode;
 
+    /** Set when the photo (ID card only) was deleted from the bucket by the retention job; imageUrl is then null. */
+    @Column(name = "purged_at")
+    private LocalDateTime purgedAt;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

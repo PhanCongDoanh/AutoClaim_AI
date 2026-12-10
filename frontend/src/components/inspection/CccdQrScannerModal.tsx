@@ -1,6 +1,7 @@
 import { AlertTriangle, Camera, Image as ImageIcon, Loader2, QrCode, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { outsideLayerProps } from '@/lib/dialogLayers'
 import { acquireCameraStream, stopStreamTracks, type CameraDeviceOption } from '@/utils/cameraStream'
 import type { ParsedCccdInfo } from '@/utils/cccdQrParser'
 import { decodeCccdQrFromFile, decodeHighDensityCccdQr } from '@/utils/cccdValidator'
@@ -308,7 +309,8 @@ export function CccdQrScannerModal({
       role="dialog"
       aria-modal="true"
       aria-label="Quét QR và chụp mặt trước CCCD"
-      className="fixed inset-0 z-[9999] flex h-[100dvh] w-full flex-col items-center justify-center bg-black/90 p-0 backdrop-blur-sm sm:p-4"
+      {...outsideLayerProps}
+      className="pointer-events-auto fixed inset-0 z-[9999] flex h-[100dvh] w-full flex-col items-center justify-center bg-black/90 p-0 backdrop-blur-sm sm:p-4"
       onClick={() => {
         if (!isDecodingFile) handleClose()
       }}

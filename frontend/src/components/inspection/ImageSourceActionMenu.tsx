@@ -1,6 +1,7 @@
 import { Camera, Folder, Image as ImageIcon } from 'lucide-react'
 import { useEffect, useRef, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { outsideLayerProps } from '@/lib/dialogLayers'
 
 export interface ImageSourceActionMenuProps {
   open: boolean
@@ -87,10 +88,11 @@ export function ImageSourceActionMenu({
         typeof document !== 'undefined' &&
         createPortal(
           <div
+            {...outsideLayerProps}
             role="dialog"
             aria-modal="true"
             aria-label={title ? `Chọn nguồn ảnh cho ${title}` : 'Chọn nguồn ảnh'}
-            className="fixed inset-0 z-[60] flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] animate-in fade-in duration-150 sm:items-center sm:p-4"
+            className="pointer-events-auto fixed inset-0 z-[60] flex items-end justify-center bg-black/45 p-3 backdrop-blur-[2px] animate-in fade-in duration-150 sm:items-center sm:p-4"
             onClick={() => onOpenChange(false)}
           >
             <div

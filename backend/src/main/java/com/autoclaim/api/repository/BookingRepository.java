@@ -1,6 +1,7 @@
 package com.autoclaim.api.repository;
 
 import com.autoclaim.api.entity.Booking;
+import com.autoclaim.api.entity.enums.AngleCode;
 import com.autoclaim.api.entity.enums.BookingStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -9,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +35,25 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
             """)
     List<Booking> findLatestByVehicleIdsAndStatus(@Param("vehicleIds") Collection<UUID> vehicleIds,
                                                   @Param("status") BookingStatus status);
+
+    /**
+     * Bookings whose ID card photos are past retention: COMPLETED, latest CHECK_OUT session created at or before
+     * {@code cutoff} (= now - retention), not held, with at least one ID card photo not purged yet. Mirrors
+     * {@code CccdRetentionPolicy.isEligibleForPurge}.
+     */
+    @Query("""
+            select b.bookingId from Booking b
+            where b.status = com.autoclaim.api.entity.enums.BookingStatus.COMPLETED
+              and b.cccdHold = false
+              and (select max(s.createdAt) from InspectionSession s
+                   where s.booking = b
+                     and s.sessionType = com.autoclaim.api.entity.enums.SessionType.CHECK_OUT) <= :cutoff
+              and exists (select 1 from InspectionImage i
+                          where i.session.booking = b and i.angleCode in :idCardAngles and i.purgedAt is null)
+            order by b.createdAt
+            """)
+    List<UUID> findCccdPurgeCandidates(@Param("cutoff") LocalDateTime cutoff,
+                                       @Param("idCardAngles") Collection<AngleCode> idCardAngles);
 
     /**
      * Loads a booking with a row lock (SELECT ... FOR UPDATE) so concurrent check-out / complete requests

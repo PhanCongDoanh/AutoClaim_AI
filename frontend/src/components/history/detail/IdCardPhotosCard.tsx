@@ -1,17 +1,31 @@
-import { AlertCircle, Eye, EyeOff, Fingerprint, Loader2, RotateCw } from 'lucide-react'
+import { AlertCircle, Eye, EyeOff, Fingerprint, Loader2, RotateCw, ShieldCheck, ShieldOff } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ANGLE_LABELS, ID_CARD_PHOTO_KEYS } from '@/components/inspection/photoAngles'
 import { useSessionResults } from '@/hooks/useSessionResults'
-import type { UUID } from '@/types'
+import type { CccdStatus, SessionResultResponse, UUID } from '@/types'
+import { HoldCccdDialog, ReleaseCccdHoldDialog } from './CccdHoldDialogs'
+import { CccdPurgedBox, CccdRetentionLine } from './CccdRetentionNotice'
+
+interface IdCardPhotosCardProps {
+  /** The CHECK_OUT session of the returned rental (carries the booking's ID card retention state). */
+  session: SessionResultResponse
+  /** Admin only: "Giữ hồ sơ CCCD" / "Bỏ giữ hồ sơ". Staff only see the state. */
+  canManageHold: boolean
+  /** Called with the new state after a hold / release so the page can update without reloading. */
+  onCccdStatusChange: (status: CccdStatus) => void
+}
 
 /**
  * "Ảnh CCCD người thuê": sensitive personal data, so the check-in session (which holds the ID card photos) is only
- * fetched after the staff clicks "Hiện ảnh CCCD".
+ * fetched after the staff clicks "Hiện ảnh CCCD". Once deleted under the retention policy a grey notice replaces them.
  */
-export function IdCardPhotosCard({ checkInSessionId }: { checkInSessionId: UUID | null }) {
+export function IdCardPhotosCard({ session, canManageHold, onCccdStatusChange }: IdCardPhotosCardProps) {
   const [isShown, setIsShown] = useState(false)
+  const [dialog, setDialog] = useState<'hold' | 'release' | null>(null)
+  const { checkInSessionId, cccdPurgedAt, cccdHold, bookingId } = session
+  const isPurged = Boolean(cccdPurgedAt)
 
   return (
     <Card className="overflow-hidden">
@@ -20,15 +34,17 @@ export function IdCardPhotosCard({ checkInSessionId }: { checkInSessionId: UUID 
           <Fingerprint className="h-5 w-5" />
         </span>
         <h2 className="flex-1 font-semibold text-foreground">Ảnh CCCD người thuê</h2>
-        {checkInSessionId && (
+        {checkInSessionId && !isPurged && (
           <Button variant="secondary" size="sm" onClick={() => setIsShown((shown) => !shown)}>
             {isShown ? <EyeOff /> : <Eye />}
             {isShown ? 'Ẩn ảnh CCCD' : 'Hiện ảnh CCCD'}
           </Button>
         )}
       </div>
-      <div className="p-5">
-        {!checkInSessionId ? (
+      <div className="space-y-3 p-5">
+        {cccdPurgedAt ? (
+          <CccdPurgedBox purgedAt={cccdPurgedAt} />
+        ) : !checkInSessionId ? (
           <p className="text-sm text-muted-foreground">Lượt thuê này không có phiên check-in nên không có ảnh CCCD.</p>
         ) : isShown ? (
           <IdCardPhotos checkInSessionId={checkInSessionId} />
@@ -37,7 +53,39 @@ export function IdCardPhotosCard({ checkInSessionId }: { checkInSessionId: UUID 
             Ảnh CCCD là dữ liệu cá nhân nhạy cảm, chỉ hiện khi bấm “Hiện ảnh CCCD”.
           </p>
         )}
+        <CccdRetentionLine state={session} />
+        {canManageHold && !isPurged && (
+          <div className="flex justify-end border-t pt-3">
+            {cccdHold ? (
+              <Button variant="secondary" size="sm" onClick={() => setDialog('release')}>
+                <ShieldOff />
+                Bỏ giữ hồ sơ
+              </Button>
+            ) : (
+              <Button variant="secondary" size="sm" onClick={() => setDialog('hold')}>
+                <ShieldCheck />
+                Giữ hồ sơ CCCD
+              </Button>
+            )}
+          </div>
+        )}
       </div>
+      {canManageHold && (
+        <>
+          <HoldCccdDialog
+            bookingId={bookingId}
+            open={dialog === 'hold'}
+            onOpenChange={(open) => setDialog(open ? 'hold' : null)}
+            onChanged={onCccdStatusChange}
+          />
+          <ReleaseCccdHoldDialog
+            bookingId={bookingId}
+            open={dialog === 'release'}
+            onOpenChange={(open) => setDialog(open ? 'release' : null)}
+            onChanged={onCccdStatusChange}
+          />
+        </>
+      )}
     </Card>
   )
 }

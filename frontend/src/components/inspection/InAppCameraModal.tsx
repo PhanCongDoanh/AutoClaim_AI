@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { outsideLayerProps } from '@/lib/dialogLayers'
 import { ANGLE_LABELS, DEMO_ANGLE_IMAGES, VEHICLE_PHOTO_KEYS } from '@/components/inspection/photoAngles'
 import type { CaptureOutcome, PhotoSlot } from '@/hooks/usePhotoCapture'
 import { isSlotReady } from '@/hooks/usePhotoCapture'
@@ -485,7 +486,8 @@ export function InAppCameraModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Camera chụp ${angleLabel}`}
-      className="fixed inset-0 z-[9999] flex h-[100dvh] w-full flex-col bg-black/90 text-white select-none"
+      {...outsideLayerProps}
+      className="pointer-events-auto fixed inset-0 z-[9999] flex h-[100dvh] w-full flex-col bg-black/90 text-white select-none"
     >
       {/* Hidden gallery input */}
       <input

@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/sheet'
 import { CarIllustration } from '@/components/vehicle/CarIllustration'
 import { VehicleStatusBadge } from '@/components/vehicle/VehicleStatusBadge'
+import { CccdRetentionLine } from '@/components/history/detail/CccdRetentionNotice'
 import { useSessionResults } from '@/hooks/useSessionResults'
 import { formatDateTime, getDueState, getOverdueDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -138,6 +139,8 @@ function RentedVehicleDetails({
                 />
               ))}
             </div>
+            {/* Ongoing rental: never purged, so only an admin hold can show up here */}
+            {data && <CccdRetentionLine state={data} />}
           </div>
         </section>
 

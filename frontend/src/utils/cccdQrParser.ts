@@ -4,6 +4,13 @@ export interface ParsedCccdInfo {
   dob: string
 }
 
+/** Masks a CCCD number for display, keeping only the last 4 digits (`••••••••1234`). */
+export function maskCccd(cccdNumber: string): string {
+  const digits = cccdNumber.replace(/\D/g, '')
+  if (digits.length <= 4) return '••••'
+  return `${'•'.repeat(digits.length - 4)}${digits.slice(-4)}`
+}
+
 function formatDdMmYyyy(raw: string): string {
   const digits = raw.replace(/\D/g, '')
   if (digits.length !== 8) return raw.trim()
