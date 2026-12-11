@@ -23,6 +23,7 @@ from detector import (
     dhash_distance,
     MAX_DEVIATION_PERCENT,
 )
+from slot_severity import BLOCK, PASS, WARN, classify, with_severity
 
 HERE = Path(__file__).parent
 TESTCAR = Path("D:/testcar")
@@ -275,6 +276,37 @@ class TestImagePreValidation(unittest.TestCase):
         res_blur = validate_image_quality(blur_373_228)
         self.assertFalse(res_blur["valid"])
         self.assertEqual(res_blur["error_code"], "IMAGE_TOO_BLURRY")
+
+
+class TestSlotSeverity(unittest.TestCase):
+    """BLOCK / WARN / PASS mapping of validate-slot results (no model needed)."""
+
+    def test_valid_is_pass(self):
+        self.assertEqual(classify({"valid": True, "error_code": None}), PASS)
+
+    def test_block_codes(self):
+        for code in ("INVALID_IMAGE", "LOW_RESOLUTION", "REUSED_REFERENCE_IMAGE", "VEHICLE_NOT_DETECTED"):
+            with self.subTest(code=code):
+                self.assertEqual(classify({"valid": False, "error_code": code}), BLOCK)
+
+    def test_warn_codes(self):
+        for code in ("VIEWPOINT_UNCERTAIN", "WRONG_VIEWPOINT", "EXCESSIVE_DEVIATION", "ALIGNMENT_FAILED",
+                     "ALIGNMENT_UNRELIABLE", "IMAGE_TOO_BLURRY", "IMAGE_TOO_DARK", "IMAGE_TOO_BRIGHT",
+                     "REFERENCE_IMAGE_MISSING"):
+            with self.subTest(code=code):
+                self.assertEqual(classify({"valid": False, "error_code": code}), WARN)
+
+    def test_unknown_code_fails_closed(self):
+        self.assertEqual(classify({"valid": False, "error_code": "SOMETHING_NEW"}), BLOCK)
+        self.assertEqual(classify({"valid": False}), BLOCK)
+
+    def test_with_severity_keeps_fields(self):
+        original = {"valid": False, "error_code": "WRONG_VIEWPOINT", "message": "x"}
+        res = with_severity(original)
+        self.assertEqual(res["severity"], WARN)
+        self.assertEqual(res["error_code"], "WRONG_VIEWPOINT")
+        self.assertEqual(res["message"], "x")
+        self.assertNotIn("severity", original)
 
 
 if __name__ == "__main__":

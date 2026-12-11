@@ -27,6 +27,7 @@ load_dotenv(Path(__file__).with_name(".env"))
 
 import db  # noqa: E402
 from detector import DamageAnalyzer, decode_image, validate_slot_pipeline  # noqa: E402
+from slot_severity import with_severity  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("autoclaim-ai")
@@ -64,23 +65,26 @@ def health():
 
 @app.post("/validate-slot")
 @app.post("/api/ai/validate-slot")
-async def validate_slot_endpoint(
+def validate_slot_endpoint(
     image: UploadFile = File(...),
     reference_image: UploadFile | None = File(None),
     expected_angle: str = Form(...),
     inspection_type: str = Form("CHECK_IN"),
 ):
+    # Plain `def` on purpose: the pipeline is CPU-bound (YOLO + OpenCV), so FastAPI runs it in its thread pool
+    # instead of blocking the event loop (an `async def` here stalled every other request, incl. parallel slots).
     if not analyzer:
         raise HTTPException(503, "DamageAnalyzer chưa được khởi tạo")
-    img_bytes = await image.read()
-    ref_bytes = await reference_image.read() if reference_image is not None else None
-    return validate_slot_pipeline(
+    img_bytes = image.file.read()
+    ref_bytes = reference_image.file.read() if reference_image is not None else None
+    result = validate_slot_pipeline(
         analyzer,
         image_bytes=img_bytes,
         reference_bytes=ref_bytes,
         expected_angle=expected_angle,
         inspection_type=inspection_type,
     )
+    return with_severity(result)
 
 
 @app.post("/api/ai/detect", status_code=202)
