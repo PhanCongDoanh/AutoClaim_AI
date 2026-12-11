@@ -5,7 +5,10 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 
+import com.autoclaim.api.entity.enums.AngleCode;
+
 import java.time.LocalDateTime;
+import java.util.Set;
 import java.util.UUID;
 
 @Builder
@@ -27,6 +30,9 @@ public record CheckInRequest(
         LocalDateTime expectedReturnAt,
 
         @Schema(description = "Notes recorded at vehicle handover", example = "Full fuel tank, minor dust on rear bumper")
-        String handoverNotes
+        String handoverNotes,
+
+        @Schema(description = "Angles whose AI warning the staff member accepted with \"Keep this photo\"")
+        Set<AngleCode> confirmedAngles
 ) {
 }
