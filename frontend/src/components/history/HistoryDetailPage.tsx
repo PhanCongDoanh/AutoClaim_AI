@@ -11,6 +11,7 @@ import { useReportDownload } from '@/pages/staff/check-out/useReportDownload'
 import { AiResultCard } from './detail/AiResultCard'
 import { AnglePairGrid } from './detail/AnglePairGrid'
 import { IdCardPhotosCard } from './detail/IdCardPhotosCard'
+import { PhotoWarningsCard } from './detail/PhotoWarningsCard'
 import type { HistoryBasePath, HistoryDetailLocationState } from './historyQuery'
 
 /**
@@ -121,6 +122,7 @@ function HistoryRecord({ session, canManageCccdHold, onCccdStatusChange }: Histo
         <AnglePairGrid session={session} />
         <div className="space-y-6">
           <AiResultCard session={session} />
+          <PhotoWarningsCard session={session} />
           <IdCardPhotosCard
             session={session}
             canManageHold={canManageCccdHold}

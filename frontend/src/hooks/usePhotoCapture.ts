@@ -1,9 +1,17 @@
+import { isAxiosError } from 'axios'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import type { AngleCode, SlotValidationResult, SlotValidationStatus } from '@/types'
 import { compressImage } from '@/utils/imageCompression'
 import { applyEvidenceWatermark } from '@/utils/evidenceWatermark'
 import { inspectionService } from '@/services/inspectionService'
 import { ANGLE_LABELS } from '@/components/inspection/photoAngles'
+import {
+  AI_UNAVAILABLE_CODES,
+  AI_UNAVAILABLE_TOAST,
+  resolveSeverity,
+  slotWarningSentence,
+} from '@/components/inspection/slotWarning'
 import type { ParsedCccdInfo } from '@/utils/cccdQrParser'
 import {
   CCCD_INVALID_CARD_MESSAGE,
@@ -152,12 +160,13 @@ export interface PhotoSlot {
   status: SlotValidationStatus
   validationResult: SlotValidationResult | null
   error: string | null
-  /** Non-blocking soft warning (e.g. QR not detected on CCCD_FRONT). */
+  /** Non-blocking soft warning (QR not detected on CCCD_FRONT, or the AI warning of a `WARNING`/`CONFIRMED` angle). */
   warning?: string | null
 }
 
 export interface CaptureOutcome {
-  status: 'VALID' | 'INVALID' | 'ERROR' | 'CANCELLED'
+  /** `WARNING`: AI warned (severity WARN); the slot waits for "Giữ ảnh này" or a retake. */
+  status: 'VALID' | 'WARNING' | 'INVALID' | 'ERROR' | 'CANCELLED'
   message?: string | null
   warning?: string | null
   qrInfo?: ParsedCccdInfo | null
@@ -186,8 +195,24 @@ export function isSlotReady(slot: PhotoSlot | undefined, isIdCard = false): bool
       (slot.status === 'VALID' || slot.status === 'NEEDS_CONFIRMATION')
     )
   }
-  // Strict FAIL-CLOSED: Vehicle angles MUST have status 'VALID'
-  return slot.status === 'VALID'
+  // Vehicle angles: passed AI pre-validation, or AI warned and staff chose "Giữ ảnh này"
+  return slot.status === 'VALID' || slot.status === 'CONFIRMED'
+}
+
+/** Slots whose photo is kept (or awaiting a keep/retake decision): a new photo must not duplicate them. */
+function holdsPhoto(slot: PhotoSlot | undefined): boolean {
+  return slot?.status === 'VALID' || slot?.status === 'WARNING' || slot?.status === 'CONFIRMED'
+}
+
+/** Backend unreachable, timed out or failed (5xx): our infrastructure, so warn instead of blocking. */
+function isInfrastructureError(err: unknown): boolean {
+  if (!isAxiosError(err)) return false
+  return !err.response || err.response.status >= 500
+}
+
+/** Shown once even when several slots hit the outage at the same time. */
+function notifyAiUnavailable() {
+  toast.warning(AI_UNAVAILABLE_TOAST, { id: 'ai-validate-unavailable' })
 }
 
 export interface CaptureContext {
@@ -398,11 +423,11 @@ export function usePhotoCapture() {
           }
         }
 
-        // Vehicle angles: Check client-side duplicate across all other slots that are VALID
+        // Vehicle angles: Check client-side duplicate across all other slots holding a photo
         const duplicateEntry = Object.entries(slotsRef.current).find(
           ([k, s]) =>
             k !== key &&
-            s?.status === 'VALID' &&
+            holdsPhoto(s) &&
             ((s?.photo?.sha256 && s.photo.sha256 === sha256) ||
               (s?.photo?.rawSha256 && s.photo.rawSha256 === rawSha256)),
         )
@@ -430,7 +455,7 @@ export function usePhotoCapture() {
         })
 
         const clientHashes = Object.entries(slotsRef.current)
-          .filter(([k, s]) => k !== key && s?.status === 'VALID' && (s?.photo?.sha256 || s?.validationResult?.imageHash))
+          .filter(([k, s]) => k !== key && holdsPhoto(s) && (s?.photo?.sha256 || s?.validationResult?.imageHash))
           .map(([, s]) => s!.photo?.sha256 || s!.validationResult!.imageHash!)
 
         try {
@@ -451,7 +476,8 @@ export function usePhotoCapture() {
             return { status: 'CANCELLED' }
           }
 
-          if (result.valid) {
+          const severity = resolveSeverity(result)
+          if (severity === 'PASS') {
             finalized = true
             updateSlot(key, {
               photo: photoObj,
@@ -459,8 +485,22 @@ export function usePhotoCapture() {
               status: 'VALID',
               validationResult: result,
               error: null,
+              warning: null,
             })
             return { status: 'VALID', message: result.message }
+          } else if (severity === 'WARN') {
+            const sentence = slotWarningSentence(result)
+            if (result.errorCode && AI_UNAVAILABLE_CODES.has(result.errorCode)) notifyAiUnavailable()
+            finalized = true
+            updateSlot(key, {
+              photo: photoObj,
+              isCompressing: false,
+              status: 'WARNING',
+              validationResult: result,
+              error: null,
+              warning: sentence,
+            })
+            return { status: 'WARNING', message: sentence, warning: sentence }
           } else {
             const msg = result.message || 'Ảnh không đạt chuẩn kiểm định góc chụp.'
             finalized = true
@@ -470,6 +510,7 @@ export function usePhotoCapture() {
               status: 'INVALID',
               validationResult: result,
               error: msg,
+              warning: null,
             })
             return { status: 'INVALID', message: msg }
           }
@@ -482,6 +523,27 @@ export function usePhotoCapture() {
           if (anyErr?.name === 'CanceledError' || anyErr?.name === 'AbortError') {
             finalized = true
             return { status: 'CANCELLED' }
+          }
+          if (isInfrastructureError(err)) {
+            const unavailable: SlotValidationResult = {
+              valid: false,
+              severity: 'WARN',
+              errorCode: 'AI_SERVICE_UNAVAILABLE',
+              message: AI_UNAVAILABLE_TOAST,
+              imageHash: sha256,
+            }
+            const sentence = slotWarningSentence(unavailable)
+            notifyAiUnavailable()
+            finalized = true
+            updateSlot(key, {
+              photo: photoObj,
+              isCompressing: false,
+              status: 'WARNING',
+              validationResult: unavailable,
+              error: null,
+              warning: sentence,
+            })
+            return { status: 'WARNING', message: sentence, warning: sentence }
           }
           const msg = anyErr?.response?.data?.message || 'Không thể kiểm tra ảnh. Vui lòng thử lại.'
           finalized = true
@@ -533,6 +595,7 @@ export function usePhotoCapture() {
               ...next[slotKey]!,
               status: 'INVALID',
               error: info?.message || 'Ảnh không đạt chuẩn kiểm định.',
+              warning: null,
             }
           }
         }
@@ -540,6 +603,21 @@ export function usePhotoCapture() {
       })
     },
     [],
+  )
+
+  /** Staff accepted the AI warning on this angle ("Giữ ảnh này"). */
+  const confirmSlot = useCallback((key: AngleCode) => {
+    setSlots((prev) => {
+      const slot = prev[key]
+      if (slot?.status !== 'WARNING') return prev
+      return { ...prev, [key]: { ...slot, status: 'CONFIRMED' } }
+    })
+  }, [])
+
+  /** Angles kept despite an AI warning, sent as `confirmedAngles` with check-in / check-out. */
+  const getConfirmedAngles = useCallback(
+    (keys: readonly AngleCode[]): AngleCode[] => keys.filter((key) => slots[key]?.status === 'CONFIRMED'),
+    [slots],
   )
 
   const countReady = useCallback(
@@ -565,5 +643,5 @@ export function usePhotoCapture() {
 
   const getSlot = useCallback((key: AngleCode) => slots[key] ?? EMPTY_PHOTO_SLOT, [slots])
 
-  return { getSlot, capture, countReady, getOrderedFiles, invalidateSlots }
+  return { getSlot, capture, confirmSlot, countReady, getOrderedFiles, getConfirmedAngles, invalidateSlots }
 }

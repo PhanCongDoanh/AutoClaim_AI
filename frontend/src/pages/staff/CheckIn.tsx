@@ -78,7 +78,8 @@ export default function CheckIn() {
     }
   }, [vehicle?.vehicleId])
 
-  const { getSlot, capture, countReady, getOrderedFiles, invalidateSlots } = usePhotoCapture()
+  const { getSlot, capture, confirmSlot, countReady, getOrderedFiles, getConfirmedAngles, invalidateSlots } =
+    usePhotoCapture()
   const frontSlot = getSlot('CCCD_FRONT')
   const backSlot = getSlot('CCCD_BACK')
   const idCardReady = countReady(ID_CARD_PHOTO_KEYS)
@@ -142,7 +143,13 @@ export default function CheckIn() {
     setSubmitError(null)
     try {
       // Sends `data` as an application/json Blob plus the 10 images in CHECK_IN_PHOTO_KEYS order.
-      await inspectionService.checkIn(toCheckInRequest(vehicle.vehicleId, values), allPhotos)
+      await inspectionService.checkIn(
+        {
+          ...toCheckInRequest(vehicle.vehicleId, values),
+          confirmedAngles: getConfirmedAngles(VEHICLE_PHOTO_KEYS),
+        },
+        allPhotos,
+      )
       const state: DashboardLocationState = {
         checkedIn: { model: vehicle.model, licensePlate: vehicle.licensePlate },
       }
@@ -260,6 +267,7 @@ export default function CheckIn() {
                   licensePlate: vehicle.licensePlate,
                 })
               }
+              onConfirm={confirmSlot}
               readyCount={vehicleReady}
               disabled={isSubmitting}
               referenceUrls={referenceUrls}
@@ -268,7 +276,8 @@ export default function CheckIn() {
                 <div className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
                   <Lock className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
                   <p>
-                    Khi bấm <strong>Xác nhận cho thuê</strong>, 8 ảnh hợp lệ sẽ được lưu làm bộ ảnh gốc của phiên thuê.
+                    Khi bấm <strong>Xác nhận cho thuê</strong>, hệ thống kiểm tra lại 8 ảnh rồi lưu làm bộ ảnh gốc của
+                    phiên thuê.
                   </p>
                 </div>
               }
@@ -344,7 +353,7 @@ export default function CheckIn() {
                 className={PAGE_PRIMARY_ACTION_CLASS}
               >
                 {isSubmitting ? <Loader2 className="animate-spin" /> : <Check />}
-                {isSubmitting ? 'Đang tải ảnh lên…' : 'Xác nhận cho thuê'}
+                {isSubmitting ? 'Đang kiểm tra lại ảnh…' : 'Xác nhận cho thuê'}
               </Button>
             </StickyActionBar>
           )}

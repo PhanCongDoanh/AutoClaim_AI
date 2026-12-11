@@ -391,7 +391,8 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
             <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label className="text-[15px] font-bold text-slate-900">
-                  8 ảnh ngoại thất gốc (Ảnh chuẩn tham chiếu)
+                  8 ảnh ngoại thất gốc{' '}
+                  <span className="text-[13px] font-medium text-muted-foreground">(tuỳ chọn)</span>
                 </Label>
                 <div className="flex items-center gap-2">
                   {isLoadingRefs && (
@@ -413,6 +414,9 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
                   </Button>
                 </div>
               </div>
+              <p className="text-xs font-medium text-brand-700">
+                Nên thêm ảnh gốc để nhân viên chụp đúng góc. Góc nào không có ảnh gốc sẽ hiện sơ đồ vị trí chụp.
+              </p>
               <p className="text-xs text-muted-foreground">
                 Chụp trực tiếp bằng camera có khung hướng dẫn hoặc tải lên từ thư viện theo thứ tự từ góc 1 đến góc 8.
               </p>

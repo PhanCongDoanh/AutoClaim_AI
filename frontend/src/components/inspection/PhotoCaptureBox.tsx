@@ -1,14 +1,20 @@
-import { Camera, Check, Eye, Info, Loader2, RotateCcw, TriangleAlert, X } from 'lucide-react'
+import { Camera, Check, Eye, Info, Loader2, RotateCcw, ShieldCheck, TriangleAlert, X } from 'lucide-react'
 import { useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { AngleDiagram } from '@/components/inspection/AngleDiagram'
 import { ImageSourceActionMenu } from '@/components/inspection/ImageSourceActionMenu'
 import { Button } from '@/components/ui/button'
 import type { PhotoSlot } from '@/hooks/usePhotoCapture'
 import { cn } from '@/lib/utils'
+import type { AngleCode } from '@/types'
 
 interface PhotoCaptureBoxProps {
   label: string
   slot: PhotoSlot
   onSelect: (file: File) => void
+  /** Vehicle angle of this box; without a reference photo the guide shows this angle on the diagram. */
+  angleKey?: AngleCode
+  /** "Giữ ảnh này": staff keeps a photo the AI warned about (`WARNING` → `CONFIRMED`). */
+  onConfirm?: () => void
   /**
    * `document`: label row + ID-card shaped frame + retake link (CCCD).
    * `angle`: numbered card with label and capture time in the footer (vehicle angles).
@@ -19,10 +25,11 @@ interface PhotoCaptureBoxProps {
   /** Placeholder art for the empty state. */
   placeholder?: ReactNode
   disabled?: boolean
-  /** Original (check-in) photo of this angle, shown small in the bottom-right corner during check-out. */
+  /**
+   * Check-out: check-in photo of this angle, shown small in the bottom-right corner.
+   * Check-in: the vehicle's reference photo (guide only); missing → angle diagram.
+   */
   referenceUrl?: string
-  /** Static demo guide image for Check-in. */
-  demoImageUrl?: string
   /** Inspection session type */
   sessionType?: 'CHECK_IN' | 'CHECK_OUT'
   /** Optional custom handler to open the in-app camera modal instead of raw file input. */
@@ -42,12 +49,13 @@ export function PhotoCaptureBox({
   label,
   slot,
   onSelect,
+  angleKey,
+  onConfirm,
   variant = 'angle',
   index,
   placeholder,
   disabled = false,
   referenceUrl,
-  demoImageUrl,
   sessionType = 'CHECK_IN',
   onOpenCamera,
 }: PhotoCaptureBoxProps) {
@@ -56,15 +64,24 @@ export function PhotoCaptureBox({
   const [isEnlarged, setIsEnlarged] = useState(false)
   /** Last photo came from the gallery or the system camera app (which may keep a copy in the phone's gallery). */
   const [isFromOutsideApp, setIsFromOutsideApp] = useState(false)
+  /** The reference photo URL failed to load: fall back to the angle diagram. */
+  const [failedReferenceUrl, setFailedReferenceUrl] = useState<string | null>(null)
   const { photo, isCompressing, status, validationResult, error, warning } = slot
 
   const isValidating = isCompressing || status === 'VALIDATING'
   const isValid = status === 'VALID'
   const isInvalid = status === 'INVALID'
   const isError = status === 'ERROR'
+  /** AI warned; waiting for "Giữ ảnh này" or a retake. */
+  const isWarning = variant === 'angle' && status === 'WARNING'
+  /** AI warned and staff kept the photo. */
+  const isConfirmed = variant === 'angle' && status === 'CONFIRMED'
   const needsConfirmation = variant === 'document' && status === 'NEEDS_CONFIRMATION'
   const isReady =
-    variant === 'document' ? Boolean(photo) && !isValidating && !error && (isValid || needsConfirmation) : isValid
+    variant === 'document'
+      ? Boolean(photo) && !isValidating && !error && (isValid || needsConfirmation)
+      : isValid || isConfirmed
+  const guideImageUrl = referenceUrl && referenceUrl !== failedReferenceUrl ? referenceUrl : null
 
   function openSourceMenu() {
     if (disabled || isValidating) return
@@ -122,20 +139,23 @@ export function PhotoCaptureBox({
           alt={label}
           className={cn('h-full w-full object-cover', variant === 'document' && 'rounded-lg')}
         />
-      ) : isCheckIn && (referenceUrl || demoImageUrl) && variant === 'angle' ? (
+      ) : isCheckIn && variant === 'angle' && (guideImageUrl || angleKey) ? (
         <div className="relative h-full w-full">
-          <img
-            src={referenceUrl || demoImageUrl}
-            alt={`Góc chụp hướng dẫn: ${label}`}
-            className="h-full w-full object-cover opacity-85 transition-opacity group-hover:opacity-95"
-            loading="lazy"
-            decoding="async"
-            onError={(e) => {
-              if (demoImageUrl && e.currentTarget.src !== demoImageUrl) {
-                e.currentTarget.src = demoImageUrl
-              }
-            }}
-          />
+          {guideImageUrl ? (
+            <img
+              src={guideImageUrl}
+              alt={`Góc chụp hướng dẫn: ${label}`}
+              className="h-full w-full object-cover opacity-85 transition-opacity group-hover:opacity-95"
+              loading="lazy"
+              decoding="async"
+              onError={() => setFailedReferenceUrl(guideImageUrl)}
+            />
+          ) : (
+            // No reference photo for this vehicle/angle: show where to stand instead of another car's photo
+            <div className="flex h-full w-full items-center justify-center p-2 pb-10">
+              <AngleDiagram isCaptured={() => false} currentKey={angleKey} compact />
+            </div>
+          )}
           <span className="absolute right-2 top-2 rounded bg-slate-900/80 px-2 py-0.5 text-[10px] font-semibold text-white shadow backdrop-blur-sm">
             Góc chụp hướng dẫn
           </span>
@@ -220,9 +240,14 @@ export function PhotoCaptureBox({
               <TriangleAlert className="h-3.5 w-3.5 text-white" />
             </span>
           )}
-          {isError && (
+          {(isError || isWarning) && (
             <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-white shadow-sm ring-2 ring-white">
               <TriangleAlert className="h-3.5 w-3.5 text-white" />
+            </span>
+          )}
+          {isConfirmed && (
+            <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-white shadow-sm ring-2 ring-white">
+              <ShieldCheck className="h-3.5 w-3.5 text-white" />
             </span>
           )}
         </>
@@ -307,6 +332,8 @@ export function PhotoCaptureBox({
           photo && isValid && 'border-emerald-300 ring-1 ring-emerald-400/20 shadow-sm',
           photo && isInvalid && 'border-red-300 ring-1 ring-red-400/30 bg-red-50/10',
           photo && isError && 'border-amber-300 bg-amber-50/10',
+          photo && isWarning && 'border-amber-400 ring-2 ring-amber-300/60 bg-amber-50/20',
+          photo && isConfirmed && 'border-amber-300 ring-1 ring-amber-300/40 shadow-sm',
           photo && isValidating && 'border-blue-300',
           !photo && 'border-dashed border-slate-300 bg-white',
         )}
@@ -325,6 +352,60 @@ export function PhotoCaptureBox({
               </span>
               <time className="text-[11px] text-slate-400">{photo && formatTime(photo.capturedAt)}</time>
             </div>
+          </div>
+        )}
+
+        {isWarning && (
+          <div className="flex flex-col gap-1.5 border-t border-amber-200 bg-amber-50 px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="truncate text-[13px] font-semibold text-amber-950">{label}</p>
+              <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                <TriangleAlert className="h-3 w-3" />
+                AI cảnh báo
+              </span>
+            </div>
+            <p className="text-[11px] leading-snug text-amber-800">
+              {warning || validationResult?.message || 'AI chưa chắc chắn về ảnh này.'}
+            </p>
+            <div className="mt-0.5 flex flex-wrap justify-end gap-1.5">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="h-6 gap-1 border-amber-200 px-2 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                onClick={openSourceMenu}
+                disabled={disabled || isValidating}
+              >
+                <RotateCcw className="h-3 w-3" />
+                Chụp lại
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-6 gap-1 bg-amber-500 px-2 text-[11px] font-semibold text-white hover:bg-amber-600"
+                onClick={onConfirm}
+                disabled={disabled || isValidating || !onConfirm}
+              >
+                <ShieldCheck className="h-3 w-3" />
+                Giữ ảnh này
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {isConfirmed && (
+          <div className="flex flex-col gap-1 border-t border-amber-100 bg-white px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="truncate text-[13px] font-semibold text-slate-800">{label}</p>
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700">
+                  <ShieldCheck className="h-3 w-3" />
+                  Đã xác nhận giữ
+                </span>
+                <time className="text-[11px] text-slate-400">{photo && formatTime(photo.capturedAt)}</time>
+              </div>
+            </div>
+            {warning && <p className="text-[11px] leading-snug text-amber-700">AI cảnh báo: {warning}</p>}
           </div>
         )}
 
@@ -356,7 +437,7 @@ export function PhotoCaptureBox({
           </div>
         )}
 
-        {!isValid && !isInvalid && !isError && (
+        {!isValid && !isInvalid && !isError && !isWarning && !isConfirmed && (
           <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-white px-3 py-2.5">
             <p className="truncate text-[13px] font-semibold text-slate-800">{label}</p>
             <span className="text-[11px] text-slate-400">

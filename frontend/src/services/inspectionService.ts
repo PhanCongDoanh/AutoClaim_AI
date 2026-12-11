@@ -15,6 +15,13 @@ import type {
 import { axiosInstance } from '@/utils/axiosInstance'
 import { buildInspectionFormData } from './apiClient'
 
+/**
+ * Check-in / check-out re-run AI pre-validation on all 8 angles before saving (each call may take up to the
+ * backend's `app.ai.validate-slot-timeout-seconds`), so the default 60 s would give up while the server still
+ * finishes and creates the rental.
+ */
+const SUBMIT_TIMEOUT_MS = 10 * 60_000
+
 export const inspectionService = {
   /** Pre-validates a single vehicle angle slot against reference image, quality, and viewpoint. */
   async validateSlot(
@@ -53,6 +60,7 @@ export const inspectionService = {
     const { data } = await axiosInstance.post<InspectionResponse>(
       '/inspections/check-in',
       buildInspectionFormData(request, images),
+      { timeout: SUBMIT_TIMEOUT_MS },
     )
     return data
   },
@@ -61,6 +69,7 @@ export const inspectionService = {
     const { data } = await axiosInstance.post<InspectionResponse>(
       '/inspections/check-out',
       buildInspectionFormData(request, images),
+      { timeout: SUBMIT_TIMEOUT_MS },
     )
     return data
   },
