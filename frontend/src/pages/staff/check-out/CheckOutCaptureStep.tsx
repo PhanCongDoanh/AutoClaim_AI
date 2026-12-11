@@ -31,7 +31,8 @@ export function CheckOutCaptureStep({ bookingId }: { bookingId: UUID }) {
   const vehicle = vehicles.find((item) => item.activeBookingId === bookingId)
   const checkIn = useSessionResults(vehicle?.checkInSessionId ?? null)
 
-  const { getSlot, capture, countReady, getOrderedFiles, invalidateSlots } = usePhotoCapture()
+  const { getSlot, capture, confirmSlot, countReady, getOrderedFiles, getConfirmedAngles, invalidateSlots } =
+    usePhotoCapture()
   const readyCount = countReady(VEHICLE_PHOTO_KEYS)
   const files = getOrderedFiles(VEHICLE_PHOTO_KEYS)
   const hasUnsentPhotos = VEHICLE_PHOTO_KEYS.some((key) => {
@@ -80,7 +81,10 @@ export function CheckOutCaptureStep({ bookingId }: { bookingId: UUID }) {
     setSubmitError(null)
     try {
       // Sends `data` = {bookingId} plus the 8 images in ANGLE_1..8 order (the backend assigns angles by position).
-      const response = await inspectionService.checkOut({ bookingId }, files)
+      const response = await inspectionService.checkOut(
+        { bookingId, confirmedAngles: getConfirmedAngles(VEHICLE_PHOTO_KEYS) },
+        files,
+      )
       setIsSent(true)
       navigate(`/staff/check-out?sessionId=${response.sessionId}`, { replace: true })
     } catch (err: unknown) {
@@ -149,9 +153,10 @@ export function CheckOutCaptureStep({ bookingId }: { bookingId: UUID }) {
             <Sparkles className="h-7 w-7" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-lg font-semibold text-foreground">Đang tải lên và chuẩn bị phân tích AI…</h2>
+            <h2 className="text-lg font-semibold text-foreground">Đang kiểm tra lại ảnh…</h2>
             <p className="text-sm text-muted-foreground">
-              Hệ thống đang tải lên 8 ảnh trả xe, kiểm tra căn chỉnh góc chụp và khởi tạo phiên phân tích hư hại.
+              Hệ thống đang kiểm tra lại 8 ảnh trả xe (góc chụp, độ lệch so với ảnh giao xe), sau đó tải lên và khởi
+              tạo phiên phân tích hư hại. Việc này có thể mất khoảng một phút.
             </p>
           </div>
           <div className="mx-auto flex items-center justify-center gap-2 text-xs font-medium text-brand-600">
@@ -171,6 +176,7 @@ export function CheckOutCaptureStep({ bookingId }: { bookingId: UUID }) {
               licensePlate: vehicle.licensePlate,
             })
           }
+          onConfirm={confirmSlot}
           readyCount={readyCount}
           disabled={isSubmitting}
           referenceUrls={referenceUrls}
@@ -234,7 +240,7 @@ export function CheckOutCaptureStep({ bookingId }: { bookingId: UUID }) {
         </Button>
         <Button onClick={handleSubmit} disabled={!files || readyCount < VEHICLE_PHOTO_KEYS.length || isSubmitting}>
           {isSubmitting ? <Loader2 className="animate-spin" /> : <Sparkles />}
-          {isSubmitting ? 'Đang tải ảnh lên…' : 'Gửi AI kiểm tra hư hại'}
+          {isSubmitting ? 'Đang kiểm tra lại ảnh…' : 'Gửi AI kiểm tra hư hại'}
         </Button>
       </StickyActionBar>
 

@@ -53,8 +53,15 @@ export interface InAppCameraModalProps {
   referenceUrls?: Partial<Record<AngleCode, string>>
   /** Called when the user confirms a captured or gallery-picked photo. */
   onAcceptPhoto: (angle: AngleCode, file: File) => Promise<CaptureOutcome> | void
+  /** "Giữ ảnh này" on a photo the AI warned about (outcome `WARNING`); without it the warning is shown only. */
+  onConfirmWarning?: (angle: AngleCode) => void
   onClose: () => void
 }
+
+type Feedback =
+  | { type: 'error' | 'success'; text: string }
+  /** AI warned about the photo just sent for `angle`: staff keeps it or retakes. */
+  | { type: 'warning'; text: string; angle: AngleCode }
 
 interface CapturedPreview {
   file: File
@@ -100,6 +107,7 @@ export function InAppCameraModal({
   getSlot,
   referenceUrls,
   onAcceptPhoto,
+  onConfirmWarning,
   onClose,
 }: InAppCameraModalProps) {
   const [activeAngle, setActiveAngle] = useState<AngleCode>(initialAngle)
@@ -117,7 +125,7 @@ export function InAppCameraModal({
   const [isTrackLive, setIsTrackLive] = useState(true)
   const [preview, setPreview] = useState<CapturedPreview | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null)
+  const [feedback, setFeedback] = useState<Feedback | null>(null)
 
   // Callback ref state ensures stream attaches strictly AFTER <video> is mounted in DOM
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null)
@@ -444,6 +452,18 @@ export function InAppCameraModal({
         return
       }
 
+      if (outcome.status === 'WARNING') {
+        // Stay on this angle: staff decides between "Giữ ảnh này" and a retake
+        clearPreview()
+        setFeedback({
+          type: 'warning',
+          angle: currentAngle,
+          text: outcome.message || 'AI chưa chắc chắn về ảnh này.',
+        })
+        setIsSubmitting(false)
+        return
+      }
+
       // INVALID or ERROR -> stay on current angle, return to live camera with feedback
       clearPreview()
       setFeedback({
@@ -471,6 +491,27 @@ export function InAppCameraModal({
     preview,
     stopMediaTracks,
   ])
+
+  /** "Giữ ảnh này" in the warning banner: confirm the slot, then move on like an accepted photo. */
+  function handleKeepWarnedPhoto(angle: AngleCode) {
+    onConfirmWarning?.(angle)
+    if (guidedMode && autoAdvance && !isIdCardAngle(angle)) {
+      const nextAngle = findNextIncompleteAngle(angle, getSlot, angle)
+      if (nextAngle) {
+        setActiveAngle(nextAngle)
+        setFeedback({
+          type: 'success',
+          text: `Đã giữ ảnh góc ${getAngleOrderNumber(angle) ?? ''} (${ANGLE_LABELS[angle]}). Chuyển sang góc ${
+            getAngleOrderNumber(nextAngle) ?? ''
+          }: ${ANGLE_LABELS[nextAngle]}.`,
+        })
+        return
+      }
+    }
+    setFeedback(null)
+    stopMediaTracks()
+    onClose()
+  }
 
   if (!open || typeof document === 'undefined') return null
 
@@ -790,15 +831,45 @@ export function InAppCameraModal({
               'absolute left-3 right-3 top-3 z-20 mx-auto flex max-w-lg items-start gap-2.5 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg backdrop-blur-md',
               feedback.type === 'error'
                 ? 'border-red-400/70 bg-red-950/90 text-red-100'
-                : 'border-emerald-400/70 bg-emerald-950/90 text-emerald-100',
+                : feedback.type === 'warning'
+                  ? 'border-amber-400/70 bg-amber-950/90 text-amber-100'
+                  : 'border-emerald-400/70 bg-emerald-950/90 text-emerald-100',
             )}
           >
             {feedback.type === 'error' ? (
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+            ) : feedback.type === 'warning' ? (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             ) : (
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
             )}
-            <p className="flex-1 leading-snug">{feedback.text}</p>
+            {feedback.type === 'warning' ? (
+              <div className="flex-1 space-y-2">
+                <p className="leading-snug">
+                  <span className="font-semibold">AI cảnh báo:</span> {feedback.text}
+                </p>
+                {onConfirmWarning && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleKeepWarnedPhoto(feedback.angle)}
+                      className="rounded-md bg-amber-500 px-2.5 py-1 font-semibold text-white hover:bg-amber-600"
+                    >
+                      Giữ ảnh này
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFeedback(null)}
+                      className="rounded-md border border-amber-300/60 px-2.5 py-1 font-semibold text-amber-100 hover:bg-amber-900/60"
+                    >
+                      Chụp lại
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="flex-1 leading-snug">{feedback.text}</p>
+            )}
             <button
               type="button"
               onClick={() => setFeedback(null)}

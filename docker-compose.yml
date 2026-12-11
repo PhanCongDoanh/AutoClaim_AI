@@ -19,6 +19,7 @@ services:
       APP_AI_DETECT_URL: https://autoclaimai-production-0d77bc88.up.railway.app/api/ai/detect
       APP_AI_STATUS_URL: https://autoclaimai-production-0d77bc88.up.railway.app/api/ai/status
       APP_AI_VALIDATE_SLOT_URL: https://autoclaimai-production-0d77bc88.up.railway.app/api/ai/validate-slot
+      # APP_AI_VALIDATE_SLOT_TIMEOUT_SECONDS: "60"  # thời gian chờ tối đa cho 1 lần kiểm tra ảnh (mặc định 60)
 
       # Lưu trữ ảnh CCCD (bỏ comment để đổi; mặc định giữ 12 ngày sau khi trả xe, dọn lúc 03:00 hằng ngày)
       # APP_CCCD_RETENTION: 3m              # demo: xoá sau 3 phút

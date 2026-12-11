@@ -3,8 +3,9 @@ package com.autoclaim.api.service;
 import com.autoclaim.api.dto.response.SlotValidationResponseDto;
 import com.autoclaim.api.entity.enums.AngleCode;
 import com.autoclaim.api.entity.enums.SessionType;
-import lombok.RequiredArgsConstructor;
+import com.autoclaim.api.entity.enums.SlotSeverity;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -27,10 +28,18 @@ import java.util.UUID;
 /** HTTP calls to the Python AI service (detection trigger and in-memory progress). */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class AiServiceClient {
 
     private final RestTemplate restTemplate;
+    /** Longer read timeout: one validate-slot call runs the models on a photo. */
+    private final RestTemplate validateSlotRestTemplate;
+
+    public AiServiceClient(
+            RestTemplate restTemplate,
+            @Qualifier("validateSlotRestTemplate") RestTemplate validateSlotRestTemplate) {
+        this.restTemplate = restTemplate;
+        this.validateSlotRestTemplate = validateSlotRestTemplate;
+    }
 
     @Value("${app.ai.detect-url:http://localhost:5000/api/ai/detect}")
     private String detectUrl;
@@ -113,6 +122,7 @@ public class AiServiceClient {
             log.error("Failed to read slot image bytes: {}", ex.getMessage());
             return SlotValidationResponseDto.builder()
                     .valid(false)
+                    .severity(SlotSeverity.BLOCK)
                     .errorCode("INVALID_IMAGE")
                     .message("Không thể đọc tệp ảnh: " + ex.getMessage())
                     .build();
@@ -137,13 +147,14 @@ public class AiServiceClient {
 
         HttpEntity<MultiValueMap<String, Object>> request = new HttpEntity<>(body, headers);
         try {
-            ResponseEntity<SlotValidationResponseDto> response = restTemplate.postForEntity(
+            ResponseEntity<SlotValidationResponseDto> response = validateSlotRestTemplate.postForEntity(
                     validateSlotUrl, request, SlotValidationResponseDto.class);
             return response.getBody();
         } catch (RestClientResponseException ex) {
             log.warn("AI validate-slot returned error status {}: {}", ex.getStatusCode(), ex.getResponseBodyAsString());
             return SlotValidationResponseDto.builder()
                     .valid(false)
+                    .severity(SlotSeverity.WARN)
                     .errorCode("AI_VALIDATION_ERROR")
                     .message("Lỗi từ dịch vụ AI kiểm định: " + ex.getStatusCode())
                     .build();
@@ -151,6 +162,7 @@ public class AiServiceClient {
             log.error("AI service unreachable at {}: {}", validateSlotUrl, ex.getMessage());
             return SlotValidationResponseDto.builder()
                     .valid(false)
+                    .severity(SlotSeverity.WARN)
                     .errorCode("AI_SERVICE_UNAVAILABLE")
                     .message("Dịch vụ AI kiểm định tạm thời không khả dụng. Vui lòng thử lại sau.")
                     .build();

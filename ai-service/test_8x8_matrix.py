@@ -2,7 +2,8 @@
 Mandatory 8x8 Real Image Matrix Test for Strict 8-Point Viewpoint Validation.
 Tests 8 physical images from D:/testcar/BEFORE against all 8 expected_angle values (64 calls).
 Verifies:
-- Zero false acceptance on wrong viewpoints (56 mismatched cases rejected with WRONG_VIEWPOINT or VIEWPOINT_UNCERTAIN).
+- Zero false acceptance on wrong viewpoints (56 mismatched cases rejected with WRONG_VIEWPOINT or VIEWPOINT_UNCERTAIN,
+  severity WARN).
 - Expected matching viewpoints pass with verified=True and matches_expected=True.
 - Specific user reported bug scenarios are tested and verified.
 """
@@ -64,6 +65,7 @@ def run_8x8_matrix():
             detected = res.get("detected_angle")
             err = res.get("error_code")
             msg = res.get("message")
+            severity = res.get("severity")
 
             is_match = (actual_angle == expected_angle)
 
@@ -71,23 +73,25 @@ def run_8x8_matrix():
                 "valid": valid,
                 "detected": detected,
                 "error_code": err,
+                "severity": severity,
                 "message": msg
             }
 
             if is_match:
-                if valid is True:
+                if valid is True and severity == "PASS":
                     passed_correct += 1
                     status = "PASS (Expected Match)"
                 else:
                     unexpected_fails += 1
-                    status = f"FAIL (Expected Match but got {err})"
+                    status = f"FAIL (Expected Match but got {err}, severity={severity})"
             else:
-                if valid is False and err in ("WRONG_VIEWPOINT", "VIEWPOINT_UNCERTAIN"):
+                # Wrong / uncertain viewpoint is a WARN: staff may keep the photo, but it must never be a PASS.
+                if valid is False and err in ("WRONG_VIEWPOINT", "VIEWPOINT_UNCERTAIN") and severity == "WARN":
                     rejected_wrong += 1
                     status = f"PASS (Correctly Rejected: {err})"
                 else:
                     unexpected_passes += 1
-                    status = f"FAIL (False Acceptance: valid={valid}, err={err})"
+                    status = f"FAIL (False Acceptance: valid={valid}, err={err}, severity={severity})"
 
             print(f"[{filename:16s}] as [{expected_angle:7s}] -> actual={actual_angle:7s}, detected={str(detected):7s} => {status}")
 
@@ -119,6 +123,7 @@ def test_reported_user_scenarios():
     print(f"Result: valid={resp.get('valid')}, detected={resp.get('detected_angle')}, err={resp.get('error_code')}, msg={resp.get('message')}")
     assert resp.get("valid") is False
     assert resp.get("error_code") == "WRONG_VIEWPOINT"
+    assert resp.get("severity") == "WARN"
     assert resp.get("detected_angle") == "ANGLE_7"
     print("-> PASS: Right-side photo strictly REJECTED at ANGLE_2 with WRONG_VIEWPOINT (identified as ANGLE_7).")
 
@@ -130,6 +135,7 @@ def test_reported_user_scenarios():
     print(f"Result: valid={resp.get('valid')}, detected={resp.get('detected_angle')}, err={resp.get('error_code')}, msg={resp.get('message')}")
     assert resp.get("valid") is False
     assert resp.get("error_code") == "WRONG_VIEWPOINT"
+    assert resp.get("severity") == "WARN"
     assert resp.get("detected_angle") == "ANGLE_4"
     print("-> PASS: Rear-Left photo strictly REJECTED at ANGLE_3 with WRONG_VIEWPOINT (identified as ANGLE_4).")
 
@@ -141,6 +147,7 @@ def test_reported_user_scenarios():
     print(f"Result: valid={resp.get('valid')}, detected={resp.get('detected_angle')}, err={resp.get('error_code')}, msg={resp.get('message')}")
     assert resp.get("valid") is False
     assert resp.get("error_code") == "WRONG_VIEWPOINT"
+    assert resp.get("severity") == "WARN"
     assert resp.get("detected_angle") == "ANGLE_3"
     print("-> PASS: Left-side photo strictly REJECTED at ANGLE_5 with WRONG_VIEWPOINT (identified as ANGLE_3).")
 
@@ -151,6 +158,7 @@ def test_reported_user_scenarios():
                              data={"expected_angle": "ANGLE_7", "inspection_type": "CHECK_IN"}).json()
     print(f"Result: valid={resp.get('valid')}, detected={resp.get('detected_angle')}, err={resp.get('error_code')}, msg={resp.get('message')}")
     assert resp.get("valid") is True
+    assert resp.get("severity") == "PASS"
     assert resp.get("detected_angle") == "ANGLE_7"
     assert resp.get("error_code") is None
     print("-> PASS: Right-side photo correctly ACCEPTED at ANGLE_7.")

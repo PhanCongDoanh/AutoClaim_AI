@@ -65,6 +65,11 @@ public class InspectionImage {
     @Column(name = "error_code", length = 50)
     private String errorCode;
 
+    /** AI warned (is_valid = false) and the staff member chose "Keep this photo". */
+    @Builder.Default
+    @Column(name = "staff_confirmed", nullable = false)
+    private boolean staffConfirmed = false;
+
     /** Set when the photo (ID card only) was deleted from the bucket by the retention job; imageUrl is then null. */
     @Column(name = "purged_at")
     private LocalDateTime purgedAt;

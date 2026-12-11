@@ -14,6 +14,13 @@ export type SlotValidationStatus =
   | 'ERROR'
   /** CCCD photo accepted but not auto-verified; staff must confirm against the original card. */
   | 'NEEDS_CONFIRMATION'
+  /** Vehicle angle: AI warned (severity WARN); staff must choose "Giữ ảnh này" or retake. */
+  | 'WARNING'
+  /** Vehicle angle: AI warned and staff chose "Giữ ảnh này"; counts as ready to submit. */
+  | 'CONFIRMED'
+
+/** Mirrors backend `SlotSeverity`: BLOCK rejects, WARN needs staff confirmation, PASS is valid. */
+export type SlotSeverity = 'BLOCK' | 'WARN' | 'PASS'
 
 export interface SlotValidationQualityDetails {
   blur_score?: number
@@ -24,6 +31,8 @@ export interface SlotValidationQualityDetails {
 
 export interface SlotValidationResult {
   valid: boolean
+  /** Missing only from an outdated backend; treat as `valid ? PASS : BLOCK`. */
+  severity?: SlotSeverity | null
   expectedAngle?: AngleCode | string | null
   detectedAngle?: AngleCode | string | null
   viewpointVerified?: boolean
@@ -48,11 +57,15 @@ export interface CheckInRequest {
   vehicleId: UUID
   expectedReturnAt?: LocalDateTime
   handoverNotes?: string
+  /** Angles whose AI warning the staff member accepted with "Giữ ảnh này". */
+  confirmedAngles?: AngleCode[]
 }
 
 /** Mirrors `CheckOutRequest` (sent as the `data` part of a multipart request). */
 export interface CheckOutRequest {
   bookingId: UUID
+  /** Angles whose AI warning the staff member accepted with "Giữ ảnh này". */
+  confirmedAngles?: AngleCode[]
 }
 
 /** Mirrors `OverrideDamageRequest`. The reason is required (400 when blank). */
@@ -97,6 +110,18 @@ export interface ImageResult {
   checkInImageUrl: string | null
   angleCode: AngleCode
   damages: Damage[]
+  /** AI warning kept on this (check-out) photo; null when it passed. */
+  warning: ImageWarning | null
+  /** Same for the check-in photo of this angle. */
+  checkInWarning: ImageWarning | null
+}
+
+/** Mirrors `ImageWarningDto`: AI pre-validation warning stored with a saved photo. */
+export interface ImageWarning {
+  errorCode: string | null
+  detectedAngle: AngleCode | string | null
+  /** true: staff pressed "Giữ ảnh này"; false: the warning only came up on the re-check at submit. */
+  staffConfirmed: boolean
 }
 
 /** Mirrors `SessionResultResponseDto`. Self-contained so result screens survive a reload. */

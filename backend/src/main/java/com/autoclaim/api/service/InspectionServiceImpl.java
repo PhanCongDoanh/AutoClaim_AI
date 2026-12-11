@@ -6,6 +6,7 @@ import com.autoclaim.api.dto.request.OverrideDamageRequest;
 import com.autoclaim.api.dto.response.AiProgressDto;
 import com.autoclaim.api.dto.response.DamageDto;
 import com.autoclaim.api.dto.response.ImageResultDto;
+import com.autoclaim.api.dto.response.ImageWarningDto;
 import com.autoclaim.api.dto.response.InspectionResponseDto;
 import com.autoclaim.api.dto.response.SessionResultResponseDto;
 import com.autoclaim.api.dto.response.SlotValidationResponseDto;
@@ -22,6 +23,7 @@ import com.autoclaim.api.entity.enums.AiStatus;
 import com.autoclaim.api.entity.enums.AngleCode;
 import com.autoclaim.api.entity.enums.BookingStatus;
 import com.autoclaim.api.entity.enums.SessionType;
+import com.autoclaim.api.entity.enums.SlotSeverity;
 import com.autoclaim.api.entity.enums.VehicleStatus;
 import com.autoclaim.api.exception.BadRequestException;
 import com.autoclaim.api.exception.ConflictException;
@@ -39,6 +41,7 @@ import com.autoclaim.api.repository.VehicleRepository;
 import com.autoclaim.api.config.CccdRetentionProperties;
 import com.autoclaim.api.exception.GoneException;
 import com.autoclaim.api.service.retention.CccdRetentionPolicy;
+import com.autoclaim.api.service.validation.SlotSeverityPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -204,7 +207,8 @@ public class InspectionServiceImpl implements InspectionService {
             );
         }
 
-        // 3. Final Submission Gate: Tiền kiểm định toàn bộ 8 góc xe trước khi commit (chỉ kiểm tra góc và chất lượng ảnh)
+        // 3. Final Submission Gate: re-check the 8 vehicle angles (viewpoint + quality). Only BLOCK rejects;
+        //    WARN photos are saved with is_valid = false so the warning stays on record.
         Map<AngleCode, SlotValidationResponseDto> validationResults = new EnumMap<>(AngleCode.class);
         Map<String, Object> invalidAngles = new LinkedHashMap<>();
 
@@ -213,7 +217,7 @@ public class InspectionServiceImpl implements InspectionService {
             MultipartFile file = images.get(i);
             SlotValidationResponseDto val = validateSlot(vehicle.getVehicleId(), null, angle, SessionType.CHECK_IN, file, null);
             validationResults.put(angle, val);
-            if (!val.isValid()) {
+            if (val.getSeverity() == SlotSeverity.BLOCK) {
                 invalidAngles.put(angle.name(), Map.of(
                         "errorCode", val.getErrorCode() != null ? val.getErrorCode() : "INVALID_ANGLE",
                         "message", val.getMessage() != null ? val.getMessage() : "Ảnh không đạt chuẩn kiểm định"
@@ -261,7 +265,8 @@ public class InspectionServiceImpl implements InspectionService {
         session = inspectionSessionRepository.saveAndFlush(session);
 
         // d. Upload the 10 MultipartFiles to S3 and save their URLs into inspection_images with validation metadata
-        List<InspectionImage> savedImages = saveInspectionImages(session, images, CHECK_IN_ANGLES, validationResults);
+        List<InspectionImage> savedImages = saveInspectionImages(
+                session, images, CHECK_IN_ANGLES, validationResults, request.confirmedAngles());
 
         return InspectionResponseDto.builder()
                 .sessionId(session.getSessionId())
@@ -345,7 +350,8 @@ public class InspectionServiceImpl implements InspectionService {
             valFutures.add(CompletableFuture.runAsync(() -> {
                 SlotValidationResponseDto val = validateSlot(vehicle.getVehicleId(), booking.getBookingId(), angle, SessionType.CHECK_OUT, file, null);
                 validationResults.put(angle, val);
-                if (!val.isValid()) {
+                // Only BLOCK rejects the return; WARN photos are kept with their warning on record
+                if (val.getSeverity() == SlotSeverity.BLOCK) {
                     invalidAngles.put(angle.name(), Map.of(
                             "errorCode", val.getErrorCode() != null ? val.getErrorCode() : "INVALID_ANGLE",
                             "message", val.getMessage() != null ? val.getMessage() : "Ảnh không đạt chuẩn kiểm định căn chỉnh"
@@ -382,7 +388,8 @@ public class InspectionServiceImpl implements InspectionService {
         session = inspectionSessionRepository.saveAndFlush(session);
 
         // d. Upload the 8 images to S3 (ANGLE_1 to ANGLE_8) and save their URLs with validation metadata
-        List<InspectionImage> savedImages = saveInspectionImages(session, images, CHECK_OUT_ANGLES, validationResults);
+        List<InspectionImage> savedImages = saveInspectionImages(
+                session, images, CHECK_OUT_ANGLES, validationResults, request.confirmedAngles());
 
         // e. Trigger the AI only once the images are committed and visible to it
         triggerAiAfterCommit(session.getSessionId());
@@ -451,6 +458,8 @@ public class InspectionServiceImpl implements InspectionService {
                             .checkInImageUrl(checkInImage != null ? checkInImage.getImageUrl() : null)
                             .angleCode(image.getAngleCode())
                             .damages(damagesByImage.getOrDefault(image.getImageId(), List.of()))
+                            .warning(ImageWarningDto.of(image))
+                            .checkInWarning(ImageWarningDto.of(checkInImage))
                             .build();
                 })
                 .toList();
@@ -754,14 +763,20 @@ public class InspectionServiceImpl implements InspectionService {
             InspectionSession session,
             List<MultipartFile> files,
             List<AngleCode> angleCodes) {
-        return saveInspectionImages(session, files, angleCodes, null);
+        return saveInspectionImages(session, files, angleCodes, null, null);
     }
 
+    /**
+     * @param confirmedAngles angles whose AI warning the staff member accepted ("Keep this photo"); a WARN photo
+     *                        outside this set is still saved, with {@code staff_confirmed = false}
+     */
     private List<InspectionImage> saveInspectionImages(
             InspectionSession session,
             List<MultipartFile> files,
             List<AngleCode> angleCodes,
-            Map<AngleCode, SlotValidationResponseDto> validationResults) {
+            Map<AngleCode, SlotValidationResponseDto> validationResults,
+            Set<AngleCode> confirmedAngles) {
+        Set<AngleCode> confirmed = confirmedAngles != null ? confirmedAngles : Set.of();
 
         String folder = "inspections/" + session.getSessionId();
         List<String> uploadedUrls = Collections.synchronizedList(new ArrayList<>());
@@ -792,7 +807,8 @@ public class InspectionServiceImpl implements InspectionService {
                             .detectedAngle(val.getDetectedAngle())
                             .deviationPercent(val.getDeviationPercent())
                             .alignmentReliable(val.isAlignmentReliable())
-                            .errorCode(val.getErrorCode());
+                            .errorCode(val.getErrorCode())
+                            .staffConfirmed(val.getSeverity() == SlotSeverity.WARN && confirmed.contains(angle));
                 } else {
                     imgBuilder.isValid(true);
                 }
@@ -816,6 +832,29 @@ public class InspectionServiceImpl implements InspectionService {
 
     @Override
     public SlotValidationResponseDto validateSlot(
+            UUID vehicleId,
+            UUID bookingId,
+            AngleCode angleCode,
+            SessionType sessionType,
+            MultipartFile image,
+            List<String> clientHashes) {
+        SlotValidationResponseDto result =
+                validateSlotUnclassified(vehicleId, bookingId, angleCode, sessionType, image, clientHashes);
+        if (result == null) {
+            // The AI answered 2xx without a body: an infrastructure problem, never the staff member's fault
+            result = SlotValidationResponseDto.builder()
+                    .valid(false)
+                    .expectedAngle(angleCode != null ? angleCode.name() : null)
+                    .errorCode("AI_VALIDATION_ERROR")
+                    .message("Dịch vụ AI kiểm định trả về kết quả rỗng.")
+                    .build();
+        }
+        result.setSeverity(SlotSeverityPolicy.resolve(result));
+        return result;
+    }
+
+    /** Pre-validation without severity; {@link #validateSlot} adds it for both AI and backend-made results. */
+    private SlotValidationResponseDto validateSlotUnclassified(
             UUID vehicleId,
             UUID bookingId,
             AngleCode angleCode,

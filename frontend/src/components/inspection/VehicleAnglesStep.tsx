@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { AngleDiagram } from '@/components/inspection/AngleDiagram'
 import { InAppCameraModal } from '@/components/inspection/InAppCameraModal'
 import { PhotoCaptureBox } from '@/components/inspection/PhotoCaptureBox'
-import { ANGLE_LABELS, DEMO_ANGLE_IMAGES, VEHICLE_PHOTO_KEYS } from '@/components/inspection/photoAngles'
+import { ANGLE_LABELS, VEHICLE_PHOTO_KEYS } from '@/components/inspection/photoAngles'
 import { isSlotReady, type CaptureOutcome, type PhotoSlot } from '@/hooks/usePhotoCapture'
 import { cn } from '@/lib/utils'
 import { CHECK_IN_CARD_CLASS } from '@/pages/staff/check-in/SectionCardHeader'
@@ -12,6 +12,8 @@ import type { AngleCode } from '@/types'
 interface VehicleAnglesStepProps {
   getSlot: (key: AngleCode) => PhotoSlot
   onCapture: (key: AngleCode, file: File) => Promise<CaptureOutcome> | void
+  /** Staff keeps a photo the AI warned about ("Giữ ảnh này"). */
+  onConfirm: (key: AngleCode) => void
   readyCount: number
   disabled: boolean
   /** Heading next to the progress bar, e.g. "Ảnh ngoại thất" / "Ảnh trả xe". */
@@ -30,6 +32,7 @@ interface VehicleAnglesStepProps {
 export function VehicleAnglesStep({
   getSlot,
   onCapture,
+  onConfirm,
   readyCount,
   disabled,
   title,
@@ -96,11 +99,12 @@ export function VehicleAnglesStep({
               index={index + 1}
               label={ANGLE_LABELS[key]}
               slot={getSlot(key)}
+              angleKey={key}
               onSelect={(file) => onCapture(key, file)}
+              onConfirm={() => onConfirm(key)}
               onOpenCamera={() => setCameraAngle(key)}
               disabled={disabled}
               referenceUrl={referenceUrls?.[key]}
-              demoImageUrl={DEMO_ANGLE_IMAGES[key]}
               sessionType={sessionType}
             />
           ))}
@@ -126,6 +130,7 @@ export function VehicleAnglesStep({
           getSlot={getSlot}
           referenceUrls={referenceUrls}
           onAcceptPhoto={(angle, file) => onCapture(angle, file)}
+          onConfirmWarning={onConfirm}
           onClose={() => setCameraAngle(null)}
         />
       )}

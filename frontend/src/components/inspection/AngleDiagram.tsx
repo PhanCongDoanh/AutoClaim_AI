@@ -27,15 +27,24 @@ interface AngleDiagramProps {
   isCaptured: (key: AngleCode) => boolean
   /** Angle the staff member should shoot next, highlighted in blue. */
   currentKey?: AngleCode
+  /** Small guide inside a capture box: no legend, sized to the box height. */
+  compact?: boolean
 }
 
-export function AngleDiagram({ isCaptured, currentKey }: AngleDiagramProps) {
+export function AngleDiagram({ isCaptured, currentKey, compact = false }: AngleDiagramProps) {
   const bodyGradientId = useId()
   const glassGradientId = useId()
 
   return (
-    <div className="space-y-5">
-      <svg viewBox="0 0 200 292" className="mx-auto w-full max-w-[210px]" role="img" aria-label="Sơ đồ 8 góc chụp quanh xe">
+    <div className={cn(compact ? 'h-full' : 'space-y-5')}>
+      <svg
+        viewBox="0 0 200 292"
+        className={cn('mx-auto', compact ? 'h-full w-auto' : 'w-full max-w-[210px]')}
+        role="img"
+        aria-label={
+          compact && currentKey ? `Sơ đồ vị trí chụp: ${ANGLE_LABELS[currentKey]}` : 'Sơ đồ 8 góc chụp quanh xe'
+        }
+      >
         <defs>
           <linearGradient id={bodyGradientId} x1="0" x2="1" y1="0" y2="0">
             <stop offset="0" stopColor="#eef2f8" />
@@ -126,14 +135,16 @@ export function AngleDiagram({ isCaptured, currentKey }: AngleDiagramProps) {
         })}
       </svg>
 
-      <div className="flex items-center justify-center gap-5 text-[13px] font-medium text-slate-600">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Đã chụp
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-blue-600" /> Đang chụp
-        </span>
-      </div>
+      {!compact && (
+        <div className="flex items-center justify-center gap-5 text-[13px] font-medium text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Đã chụp
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-blue-600" /> Đang chụp
+          </span>
+        </div>
+      )}
     </div>
   )
 }
