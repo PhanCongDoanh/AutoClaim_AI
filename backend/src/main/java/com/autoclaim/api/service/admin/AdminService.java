@@ -15,6 +15,7 @@ import com.autoclaim.api.entity.enums.VehicleStatus;
 import com.autoclaim.api.exception.BadRequestException;
 import com.autoclaim.api.exception.ResourceNotFoundException;
 import com.autoclaim.api.exception.StorageException;
+import com.autoclaim.api.exception.UnauthorizedException;
 import com.autoclaim.api.repository.RoleRepository;
 import com.autoclaim.api.repository.UserRepository;
 import com.autoclaim.api.repository.VehicleReferenceImageRepository;
@@ -23,6 +24,8 @@ import com.autoclaim.api.service.S3StorageService;
 import com.autoclaim.api.service.VehicleService;
 import com.autoclaim.api.validation.StaffEmailDomainPolicy;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -264,6 +267,9 @@ public class AdminService {
         User user = userRepository.findByUserIdAndIsDeletedFalse(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Staff User", userId));
 
+        StaffGuard.checkRoleChange(currentAdminId(), user.getUserId(), user.getRole().getRoleName(),
+                request.roleName(), this::lockAndCountActiveAdmins);
+
         user.setName(request.fullName().trim());
         user.setPhone(trimToNull(request.phone()));
 
@@ -295,6 +301,9 @@ public class AdminService {
         User user = userRepository.findByUserIdAndIsDeletedFalse(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Staff User", userId));
 
+        StaffGuard.checkDelete(currentAdminId(), user.getUserId(), user.getRole().getRoleName(),
+                this::lockAndCountActiveAdmins);
+
         user.setIsDeleted(true);
         userRepository.saveAndFlush(user);
     }
@@ -306,6 +315,23 @@ public class AdminService {
         if (!StringUtils.hasText(licensePlate)) {
             throw new BadRequestException("License plate is required");
         }
+    }
+
+    /** The admin performing the request (principal name = email of an active account, set by the JWT filter). */
+    private UUID currentAdminId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        String email = authentication != null ? authentication.getName() : null;
+        if (!StringUtils.hasText(email) || "anonymousUser".equals(email)) {
+            throw new UnauthorizedException("Vui lòng đăng nhập để tiếp tục.");
+        }
+        return userRepository.findActiveByEmailWithRole(email)
+                .map(User::getUserId)
+                .orElseThrow(() -> new UnauthorizedException("Tài khoản đã bị vô hiệu hoá, vui lòng đăng nhập lại."));
+    }
+
+    /** Locks the active admin rows until this transaction ends, then counts them. */
+    private int lockAndCountActiveAdmins() {
+        return userRepository.lockActiveByRole(RoleName.ADMIN).size();
     }
 
     private static String trimToNull(String value) {
