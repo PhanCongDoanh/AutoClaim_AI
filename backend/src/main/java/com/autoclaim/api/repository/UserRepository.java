@@ -1,7 +1,10 @@
 package com.autoclaim.api.repository;
 
 import com.autoclaim.api.entity.User;
+import com.autoclaim.api.entity.enums.RoleName;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -21,6 +24,18 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     Optional<User> findActiveByEmailWithRole(@Param("email") String email);
 
     Optional<User> findByUserIdAndIsDeletedFalse(UUID userId);
+
+    /** Used by the JWT filter on every authenticated request (role fetched: no lazy load outside a transaction). */
+    @Query("SELECT u FROM User u JOIN FETCH u.role WHERE u.userId = :userId AND u.isDeleted = false")
+    Optional<User> findActiveByIdWithRole(@Param("userId") UUID userId);
+
+    /**
+     * Active accounts with the given role, row-locked ({@code SELECT ... FOR UPDATE}) until the transaction ends, so
+     * two concurrent requests cannot both remove "one of the last two" admins.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.role.roleName = :roleName AND u.isDeleted = false")
+    List<User> lockActiveByRole(@Param("roleName") RoleName roleName);
 
     boolean existsByEmail(String email);
 
