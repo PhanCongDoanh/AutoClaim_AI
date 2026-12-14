@@ -58,3 +58,8 @@
 **/*.pyc
 **/venv/
 **/.pytest_cache/
+
+# ==========================================
+# 5. PDF biên bản mẫu (chứa tên + SĐT người thuê thật)
+# ==========================================
+docs/report-samples/
