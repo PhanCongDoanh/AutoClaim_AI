@@ -632,7 +632,7 @@ public class InspectionServiceImpl implements InspectionService {
         vehicle.setStatus(newVehicleStatus);
         vehicle = vehicleRepository.saveAndFlush(vehicle);
 
-        booking.setStatus(BookingStatus.COMPLETED);
+        booking.markCompleted(LocalDateTime.now());
         booking = bookingRepository.saveAndFlush(booking);
 
         int imageCount = inspectionImageRepository.findBySession_SessionId(sessionId).size();
