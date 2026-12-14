@@ -43,7 +43,8 @@ public class User {
     @Column(name = "name", nullable = false, length = 100)
     private String name;
 
-    @Column(name = "email", nullable = false, unique = true, length = 255)
+    /** Unique among non-deleted accounts only (partial index uq_users_email_active, V13). */
+    @Column(name = "email", nullable = false, length = 255)
     private String email;
 
     @Column(name = "password", nullable = false, length = 255)

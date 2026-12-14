@@ -27,13 +27,21 @@ import { getErrorMessage } from '@/services/apiClient'
 import { vehicleService } from '@/services/vehicleService'
 import type { AngleCode, UUID, VehicleResponse } from '@/types'
 import { compressImage } from '@/utils/imageCompression'
-import { normalizePlate, PLATE_PATTERN } from './licensePlate'
+import { formatPlate, PLATE_INVALID_MESSAGE, PLATE_PATTERN } from './licensePlate'
 
 const SEAT_OPTIONS = [4, 5, 7, 9, 16] as const
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
-/** AdminService rejects duplicates with "Vehicle with license plate '…' already exists". */
-const DUPLICATE_PLATE_MESSAGE = /already exists/i
+/** Backend 409 for a plate already used by a non-deleted vehicle (AdminService / unique index V13). */
+const DUPLICATE_PLATE_MESSAGE = /^Biển số đã tồn tại/
+const MODEL_MAX_LENGTH = 100
+
+/** Preset values plus the vehicle's current one (e.g. 6), so editing never shows an empty select. */
+function seatOptionsFor(current: number | null | undefined): number[] {
+  const options = new Set<number>(SEAT_OPTIONS)
+  if (current) options.add(current)
+  return [...options].sort((a, b) => a - b)
+}
 
 interface VehicleFormSheetProps {
   open: boolean
@@ -91,6 +99,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
   const [uploadPercent, setUploadPercent] = useState<number | null>(null)
   const [errors, setErrors] = useState<FormErrors>({})
   const seatsId = useId()
+  const seatOptions = seatOptionsFor(vehicle?.seats)
 
   // 8 Angle Reference Photos state
   const [existingRefs, setExistingRefs] = useState<Partial<Record<AngleCode, string>>>({})
@@ -211,7 +220,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
       return !preview && !existing
     })
     setCameraAngle(firstMissing ?? VEHICLE_PHOTO_KEYS[0])
-  }, [deletedAngles, existingRefs, referencePreviews])
+  }, [deletedAngles, existingRefs, referencePreviews, setCameraAngle])
 
   async function handleAngleFile(angle: AngleCode, file: File): Promise<CaptureOutcome> {
     if (!ACCEPTED_TYPES.includes(file.type)) {
@@ -273,10 +282,11 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
 
   function validate(): FormErrors {
     const next: FormErrors = {}
-    const plate = normalizePlate(licensePlate)
+    const plate = formatPlate(licensePlate)
     if (!model.trim()) next.model = 'Vui lòng nhập tên xe.'
-    if (!plate) next.licensePlate = 'Vui lòng nhập biển số.'
-    else if (!PLATE_PATTERN.test(plate)) next.licensePlate = 'Biển số không hợp lệ, ví dụ 43A-123.45.'
+    else if (model.trim().length > MODEL_MAX_LENGTH) next.model = `Tên xe tối đa ${MODEL_MAX_LENGTH} ký tự.`
+    if (!licensePlate.trim()) next.licensePlate = 'Vui lòng nhập biển số.'
+    else if (!plate || !PLATE_PATTERN.test(plate)) next.licensePlate = PLATE_INVALID_MESSAGE
     else if (isPlateTaken(plate, vehicle?.vehicleId)) next.licensePlate = 'Biển số này đã tồn tại.'
     return next
   }
@@ -290,7 +300,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
 
     const payload = {
       model: model.trim(),
-      licensePlate: normalizePlate(licensePlate),
+      licensePlate: formatPlate(licensePlate) ?? licensePlate.trim(),
       seats: Number(seats),
       avatar: image,
       referenceImages: referenceFiles,
@@ -307,7 +317,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
     } catch (err) {
       const message = getErrorMessage(err)
       if (DUPLICATE_PLATE_MESSAGE.test(message)) {
-        setErrors((prev) => ({ ...prev, licensePlate: 'Biển số này đã được dùng, kể cả cho xe đã xóa.' }))
+        setErrors((prev) => ({ ...prev, licensePlate: 'Biển số này đã tồn tại.' }))
       } else {
         toast.error(vehicle ? 'Không lưu được thay đổi' : 'Không thêm được xe', { description: message })
       }
@@ -341,6 +351,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
                 {...fieldProps}
                 autoFocus
                 placeholder="Ví dụ: Kia Sonet Premium"
+                maxLength={MODEL_MAX_LENGTH}
                 value={model}
                 onChange={(event) => {
                   setModel(event.target.value)
@@ -363,6 +374,11 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
                     setLicensePlate(event.target.value)
                     if (errors.licensePlate) setErrors((prev) => ({ ...prev, licensePlate: undefined }))
                   }}
+                  onBlur={() => {
+                    // Show the canonical form as soon as the field is left ("92a 11234" → "92A-112.34")
+                    const formatted = formatPlate(licensePlate)
+                    if (formatted) setLicensePlate(formatted)
+                  }}
                 />
               )}
             </FormField>
@@ -376,7 +392,7 @@ function VehicleForm({ vehicle, isPlateTaken, onSaved }: VehicleFormProps) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {SEAT_OPTIONS.map((option) => (
+                  {seatOptions.map((option) => (
                     <SelectItem key={option} value={String(option)}>
                       {option} chỗ
                     </SelectItem>

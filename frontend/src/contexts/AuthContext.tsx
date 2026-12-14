@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { authService } from '@/services/authService'
 import { ROLE_NAME_VALUES } from '@/types'
-import { USER_STORAGE_KEY } from '@/utils/axiosInstance'
+import { SESSION_ENDED_EVENT, SESSION_ENDED_FALLBACK_MESSAGE, USER_STORAGE_KEY } from '@/utils/axiosInstance'
 import { AuthContext, type AuthContextValue, type User } from './auth'
 
 export type { Role, User } from './auth'
@@ -50,6 +51,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     clearStoredUser()
     setUser(null)
+  }, [])
+
+  // Any 401 from the API (account deleted, token expired / invalid): drop the session; ProtectedRoute then sends the
+  // user to /login. One toast even when several requests fail at once.
+  useEffect(() => {
+    function handleSessionEnded(event: Event) {
+      const message = event instanceof CustomEvent && typeof event.detail === 'string' ? event.detail : null
+      clearStoredUser()
+      setUser(null)
+      toast.error(message || SESSION_ENDED_FALLBACK_MESSAGE, { id: 'session-ended' })
+    }
+    window.addEventListener(SESSION_ENDED_EVENT, handleSessionEnded)
+    return () => window.removeEventListener(SESSION_ENDED_EVENT, handleSessionEnded)
   }, [])
 
   const value = useMemo<AuthContextValue>(() => ({ user, login, logout }), [user, login, logout])

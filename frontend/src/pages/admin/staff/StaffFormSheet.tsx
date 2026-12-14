@@ -37,8 +37,14 @@ import type { RoleName, StaffResponse } from '@/types'
 
 /** Vietnamese mobile/landline: 10 digits starting with 0, spaces allowed while typing. */
 const PHONE_PATTERN = /^0\d{9}$/
-/** AdminService rejects duplicates with "User with email '…' already exists". */
-const DUPLICATE_EMAIL_MESSAGE = /already exists/i
+/** Backend 409 when a non-deleted account already uses the email (AdminService / unique index V13). */
+const DUPLICATE_EMAIL_MESSAGE = /^Email đã được dùng/
+
+/** Same rule as backend `PhoneNumber`: drop spaces, "." and "-", then a leading +84 becomes 0. */
+function normalizePhone(raw: string): string {
+  const compact = raw.replace(/[\s.-]/g, '')
+  return compact.startsWith('+84') ? `0${compact.slice(3)}` : compact
+}
 /** AdminService rejects disallowed domains with "Email phải thuộc tên miền @…". */
 const EMAIL_DOMAIN_ERROR_MESSAGE = /^Email phải thuộc tên miền /i
 
@@ -60,9 +66,11 @@ interface StaffFormSheetProps {
   staff?: StaffResponse | null
   /** Called with the backend's response once POST / PUT succeeds. */
   onSaved: (staff: StaffResponse) => void
+  /** Editing the logged-in account: the role can't be changed (the backend rejects it too). */
+  isSelf?: boolean
 }
 
-export function StaffFormSheet({ open, onOpenChange, staff, onSaved }: StaffFormSheetProps) {
+export function StaffFormSheet({ open, onOpenChange, staff, onSaved, isSelf = false }: StaffFormSheetProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="sm:max-w-lg">
@@ -75,7 +83,7 @@ export function StaffFormSheet({ open, onOpenChange, staff, onSaved }: StaffForm
           </SheetDescription>
         </SheetHeader>
         {/* Content unmounts when the sheet closes, so the form re-initialises from `staff` on every open. */}
-        <StaffForm staff={staff ?? null} onSaved={onSaved} />
+        <StaffForm staff={staff ?? null} onSaved={onSaved} isSelf={isSelf} />
       </SheetContent>
     </Sheet>
   )
@@ -88,7 +96,15 @@ interface FormErrors {
   password?: string
 }
 
-function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: StaffFormSheetProps['onSaved'] }) {
+function StaffForm({
+  staff,
+  onSaved,
+  isSelf,
+}: {
+  staff: StaffResponse | null
+  onSaved: StaffFormSheetProps['onSaved']
+  isSelf: boolean
+}) {
   const isEdit = staff !== null
   const [fullName, setFullName] = useState(staff?.fullName ?? '')
   const [email, setEmail] = useState(staff?.email ?? '')
@@ -142,7 +158,7 @@ function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: S
 
   function validate(): FormErrors {
     const next: FormErrors = {}
-    const normalizedPhone = phone.replace(/\s+/g, '')
+    const normalizedPhone = normalizePhone(phone)
     if (!fullName.trim()) next.fullName = 'Vui lòng nhập họ và tên.'
     if (!isEdit) {
       const emailError = validateStaffEmail(email, allowedEmailDomains)
@@ -152,7 +168,7 @@ function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: S
       }
     }
     if (normalizedPhone && !PHONE_PATTERN.test(normalizedPhone)) {
-      next.phone = 'Số điện thoại gồm 10 chữ số, bắt đầu bằng 0.'
+      next.phone = 'Số điện thoại không hợp lệ (vd 0901234567).'
     }
     return next
   }
@@ -166,7 +182,7 @@ function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: S
     setErrors(nextErrors)
     if (Object.values(nextErrors).some(Boolean)) return
 
-    const normalizedPhone = phone.replace(/\s+/g, '') || undefined
+    const normalizedPhone = normalizePhone(phone) || undefined
     setIsSubmitting(true)
     try {
       const saved = staff
@@ -352,9 +368,12 @@ function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: S
               <label
                 key={value}
                 className={cn(
-                  'relative flex cursor-pointer flex-col gap-1 rounded-lg border p-3 pr-9 transition-colors',
+                  'relative flex flex-col gap-1 rounded-lg border p-3 pr-9 transition-colors',
                   'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
-                  roleName === value ? 'border-primary bg-brand-50/60 ring-1 ring-primary' : 'hover:bg-accent',
+                  isSelf ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
+                  roleName === value
+                    ? 'border-primary bg-brand-50/60 ring-1 ring-primary'
+                    : !isSelf && 'hover:bg-accent',
                 )}
               >
                 <input
@@ -363,6 +382,7 @@ function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: S
                   value={value}
                   checked={roleName === value}
                   onChange={() => setRoleName(value)}
+                  disabled={isSelf}
                   className="peer sr-only"
                 />
                 <Icon className={cn('h-4 w-4', iconClass)} aria-hidden="true" />
@@ -378,6 +398,9 @@ function StaffForm({ staff, onSaved }: { staff: StaffResponse | null; onSaved: S
               </label>
             ))}
           </div>
+          {isSelf && (
+            <p className="text-xs text-muted-foreground">Bạn không thể tự thay đổi quyền của chính mình.</p>
+          )}
         </fieldset>
       </SheetBody>
 

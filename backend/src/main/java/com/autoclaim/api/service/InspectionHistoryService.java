@@ -9,6 +9,7 @@ import com.autoclaim.api.repository.InspectionHistoryRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.autoclaim.api.validation.LicensePlate;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
@@ -68,7 +69,7 @@ public class InspectionHistoryService {
         }
 
         InspectionHistoryRepository.Filter filter = new InspectionHistoryRepository.Filter(
-                toLikePattern(search), normalizedResult, normalizeMonth(month), staffId, hasOverride);
+                toLikePattern(search), toPlatePattern(search), normalizedResult, normalizeMonth(month), staffId, hasOverride);
 
         long totalItems = historyRepository.count(filter);
         List<InspectionHistoryItemDto> items = totalItems == 0
@@ -80,7 +81,7 @@ public class InspectionHistoryService {
     /** Admin summary cards over search / month / staff (the result and override filters do not apply). */
     public InspectionHistorySummaryDto getSummary(String search, String month, UUID staffId) {
         return historyRepository.summarize(new InspectionHistoryRepository.Filter(
-                toLikePattern(search), "ALL", normalizeMonth(month), staffId, false));
+                toLikePattern(search), toPlatePattern(search), "ALL", normalizeMonth(month), staffId, false));
     }
 
     /** "YYYY-MM" months with at least one returned rental, newest first. */
@@ -99,6 +100,12 @@ public class InspectionHistoryService {
             throw new BadRequestException("Tháng không hợp lệ: '%s' (định dạng YYYY-MM).".formatted(month));
         }
         return normalized;
+    }
+
+    /** "%KEY%" (letters and digits only, so nothing to escape), or "" when the term has none. */
+    private static String toPlatePattern(String search) {
+        String key = LicensePlate.searchKey(search);
+        return key.isEmpty() ? "" : "%" + key + "%";
     }
 
     /** "%term%" with LIKE wildcards escaped (escape char '\'), or "" when there is no search term. */

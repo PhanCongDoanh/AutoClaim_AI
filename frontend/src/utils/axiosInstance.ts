@@ -1,4 +1,4 @@
-import axios from 'axios'
+import axios, { isAxiosError } from 'axios'
 
 /** Session JSON written by AuthContext (`token`, `email`, `fullName`, `roleName`). */
 export const USER_STORAGE_KEY = 'autoclaim.user.v2'
@@ -33,4 +33,24 @@ axiosInstance.interceptors.request.use((config) => {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
+})
+
+/** Fired on any 401 (deleted / disabled account, expired or invalid token); `AuthProvider` ends the session. */
+export const SESSION_ENDED_EVENT = 'autoclaim:session-ended'
+
+export const SESSION_ENDED_FALLBACK_MESSAGE = 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.'
+
+const LOGIN_PATH = '/auth/login'
+
+axiosInstance.interceptors.response.use(undefined, (error: unknown) => {
+  // A wrong password on the login form is a 401 too: that one belongs to the form, not to the session
+  if (isAxiosError(error) && error.response?.status === 401 && !error.config?.url?.endsWith(LOGIN_PATH)) {
+    const data: unknown = error.response.data
+    const message =
+      data && typeof data === 'object' && 'message' in data && typeof data.message === 'string'
+        ? data.message
+        : SESSION_ENDED_FALLBACK_MESSAGE
+    window.dispatchEvent(new CustomEvent<string>(SESSION_ENDED_EVENT, { detail: message }))
+  }
+  return Promise.reject(error)
 })

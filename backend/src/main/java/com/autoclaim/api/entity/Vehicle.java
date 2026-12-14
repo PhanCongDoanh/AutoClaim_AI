@@ -36,7 +36,8 @@ public class Vehicle {
     @Column(name = "vehicle_id", nullable = false, updatable = false)
     private UUID vehicleId;
 
-    @Column(name = "license_plate", nullable = false, unique = true, length = 20)
+    /** Canonical form (LicensePlate.normalize); unique among non-deleted vehicles (uq_vehicles_license_plate_active, V13). */
+    @Column(name = "license_plate", nullable = false, length = 20)
     private String licensePlate;
 
     @Column(name = "model", nullable = false, length = 100)

@@ -26,11 +26,13 @@ import java.util.UUID;
 public class InspectionHistoryRepository {
 
     /**
-     * Filters of a history query. {@code searchPattern} / {@code month} are empty strings when unused.
+     * Filters of a history query. {@code searchPattern} / {@code platePattern} / {@code month} are empty strings when
+     * unused. {@code platePattern} is "%KEY%" with KEY = letters and digits of the search term, matched against the
+     * plate without separators, so "92a11234" finds "92A-112.34".
      * Admin only: {@code staffId} (staff of the CHECK_OUT session, null = everyone) and {@code hasOverride}
      * (true = only returns with at least one detection rejected by staff).
      */
-    public record Filter(String searchPattern, String result, String month, UUID staffId, boolean hasOverride) {
+    public record Filter(String searchPattern, String platePattern, String result, String month, UUID staffId, boolean hasOverride) {
     }
 
     /**
@@ -84,6 +86,7 @@ public class InspectionHistoryRepository {
                 WHERE b.status = 'COMPLETED'
                   AND (:search = ''
                        OR unaccent(lower(v.license_plate)) LIKE unaccent(lower(:search)) ESCAPE '\\'
+                       OR (:plate <> '' AND regexp_replace(upper(v.license_plate), '[^A-Z0-9]', '', 'g') LIKE :plate)
                        OR unaccent(lower(v.model))         LIKE unaccent(lower(:search)) ESCAPE '\\'
                        OR unaccent(lower(r.name))          LIKE unaccent(lower(:search)) ESCAPE '\\')
                   AND (:month = '' OR to_char(co.created_at, 'YYYY-MM') = :month)
@@ -169,6 +172,7 @@ public class InspectionHistoryRepository {
     private static MapSqlParameterSource toParams(Filter filter) {
         return new MapSqlParameterSource()
                 .addValue("search", filter.searchPattern())
+                .addValue("plate", filter.platePattern())
                 .addValue("result", filter.result())
                 .addValue("month", filter.month())
                 // Bound as text and cast in SQL so a null keeps a known type for Postgres.

@@ -144,20 +144,26 @@ export default function StaffManagement() {
           <TableCell className="whitespace-nowrap tabular-nums text-slate-700">{formatPhone(member.phone)}</TableCell>
           <TableCell className="whitespace-nowrap tabular-nums text-slate-700">{formatDate(member.createdAt)}</TableCell>
           <TableCell className="text-right">
-            {isSelf ? (
-              <span className="whitespace-nowrap text-xs text-muted-foreground">Tài khoản của bạn</span>
-            ) : (
-              <div className="flex justify-end gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setFormState({ open: true, staff: member })}
-                  aria-label={`Sửa ${member.fullName}`}
-                  title="Sửa"
+            <div className="flex items-center justify-end gap-2">
+              {isSelf && (
+                <span
+                  className="whitespace-nowrap text-xs text-muted-foreground"
+                  title="Không thể tự xoá hoặc tự đổi quyền của tài khoản đang đăng nhập"
                 >
-                  <Pencil />
-                  Sửa
-                </Button>
+                  Tài khoản của bạn · không thể tự xoá
+                </span>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setFormState({ open: true, staff: member })}
+                aria-label={`Sửa ${member.fullName}`}
+                title="Sửa"
+              >
+                <Pencil />
+                Sửa
+              </Button>
+              {!isSelf && (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -169,8 +175,8 @@ export default function StaffManagement() {
                   <Trash2 />
                   Xóa
                 </Button>
-              </div>
-            )}
+              )}
+            </div>
           </TableCell>
         </TableRow>
       )
@@ -226,6 +232,7 @@ export default function StaffManagement() {
         open={formState.open}
         onOpenChange={(open) => !open && closeForm()}
         staff={formState.staff}
+        isSelf={Boolean(formState.staff && user?.email.toLowerCase() === formState.staff.email.toLowerCase())}
         onSaved={handleSaved}
       />
 
