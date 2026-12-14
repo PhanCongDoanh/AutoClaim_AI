@@ -84,6 +84,10 @@ public class Booking {
     @Column(name = "cccd_purged_at")
     private LocalDateTime cccdPurgedAt;
 
+    /** When the rental became COMPLETED (V14); the report's "Ngày lập". Only set through {@link #markCompleted}. */
+    @Column(name = "completed_at")
+    private LocalDateTime completedAt;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
@@ -91,4 +95,10 @@ public class Booking {
     @UpdateTimestamp
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
+
+    /** The only way a booking becomes COMPLETED: status and completion time always change together. */
+    public void markCompleted(LocalDateTime at) {
+        this.status = BookingStatus.COMPLETED;
+        this.completedAt = at;
+    }
 }
