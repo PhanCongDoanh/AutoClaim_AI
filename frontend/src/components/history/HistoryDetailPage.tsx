@@ -65,7 +65,7 @@ export function HistoryDetailPage({ basePath }: { basePath: HistoryBasePath }) {
       ) : (
         <HistoryRecord
           session={session}
-          canManageCccdHold={basePath === '/admin/history'}
+          isAdmin={basePath === '/admin/history'}
           onCccdStatusChange={(status: CccdStatus) =>
             results.mutate((data) => ({
               ...data,
@@ -94,11 +94,11 @@ function DownloadReportButton({ session }: { session: SessionResultResponse }) {
 
 interface HistoryRecordProps {
   session: SessionResultResponse
-  canManageCccdHold: boolean
+  isAdmin: boolean
   onCccdStatusChange: (status: CccdStatus) => void
 }
 
-function HistoryRecord({ session, canManageCccdHold, onCccdStatusChange }: HistoryRecordProps) {
+function HistoryRecord({ session, isAdmin, onCccdStatusChange }: HistoryRecordProps) {
   return (
     <>
       <div className="grid gap-4 lg:grid-cols-3">
@@ -125,7 +125,7 @@ function HistoryRecord({ session, canManageCccdHold, onCccdStatusChange }: Histo
           <PhotoWarningsCard session={session} />
           <IdCardPhotosCard
             session={session}
-            canManageHold={canManageCccdHold}
+            canManageHold={isAdmin}
             onCccdStatusChange={onCccdStatusChange}
           />
           {session.handoverNotes && <NoteCard title="Ghi chú bàn giao" text={session.handoverNotes} />}
