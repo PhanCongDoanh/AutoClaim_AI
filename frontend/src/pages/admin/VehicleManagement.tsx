@@ -35,7 +35,7 @@ import { cn } from '@/lib/utils'
 import { ExtendBookingDialog } from '@/pages/staff/dashboard/ExtendBookingDialog'
 import type { UUID, VehicleResponse, VehicleStatus } from '@/types'
 import { DeleteVehicleDialog } from './vehicles/DeleteVehicleDialog'
-import { normalizePlate } from './vehicles/licensePlate'
+import { plateSearchKey } from './vehicles/licensePlate'
 import { VehicleFormSheet } from './vehicles/VehicleFormSheet'
 import type { AdminVehiclesLocationState } from './vehicles/vehicleLocationState'
 
@@ -50,8 +50,10 @@ function normalizeSearch(text: string): string {
   return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/đ/gi, 'd').toLowerCase().trim()
 }
 
-function matchesSearch(vehicle: VehicleResponse, query: string): boolean {
+/** `plateKey` = letters/digits of the query, so "92a11234" also finds "92A-112.34". */
+function matchesSearch(vehicle: VehicleResponse, query: string, plateKey: string): boolean {
   if (!query) return true
+  if (plateKey && plateSearchKey(vehicle.licensePlate).includes(plateKey)) return true
   return [vehicle.model, vehicle.licensePlate, vehicle.renterName ?? ''].some((field) =>
     normalizeSearch(field).includes(query),
   )
@@ -95,19 +97,23 @@ export default function VehicleManagement() {
     navigate(location.pathname, { replace: true, state: null })
   }, [maintenanceCompleted, navigate, location.pathname])
 
-  /** Instant feedback only; the backend also counts soft-deleted vehicles and has the final say. */
+  /** Instant feedback only (non-deleted vehicles, plates compared without separators); the backend has the final say. */
   const isPlateTaken = useCallback(
     (plate: string, exceptVehicleId?: UUID) => {
-      const normalized = normalizePlate(plate)
+      const key = plateSearchKey(plate)
       return vehicles.some(
-        (vehicle) => vehicle.vehicleId !== exceptVehicleId && normalizePlate(vehicle.licensePlate) === normalized,
+        (vehicle) => vehicle.vehicleId !== exceptVehicleId && plateSearchKey(vehicle.licensePlate) === key,
       )
     },
     [vehicles],
   )
 
   const query = normalizeSearch(search)
-  const filtered = useMemo(() => vehicles.filter((vehicle) => matchesSearch(vehicle, query)), [vehicles, query])
+  const plateKey = plateSearchKey(search)
+  const filtered = useMemo(
+    () => vehicles.filter((vehicle) => matchesSearch(vehicle, query, plateKey)),
+    [vehicles, query, plateKey],
+  )
   const counts = useMemo(() => {
     const result: Record<VehicleStatus, number> = { AVAILABLE: 0, RENTED: 0, MAINTENANCE: 0 }
     filtered.forEach((vehicle) => {
