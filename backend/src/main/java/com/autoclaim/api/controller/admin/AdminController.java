@@ -74,8 +74,8 @@ public class AdminController {
             @Parameter(description = "Unique license plate", required = true, example = "43A-888.99")
             @RequestParam String licensePlate,
 
-            @Parameter(description = "Number of seats (defaults to 5)", example = "5")
-            @RequestParam(defaultValue = "5") Integer seats,
+            @Parameter(description = "Number of seats, 2–16 (create: defaults to 5; update: unchanged when omitted)", example = "5")
+            @RequestParam(required = false) Integer seats,
 
             @Parameter(
                     description = "Optional vehicle avatar image",
@@ -105,8 +105,8 @@ public class AdminController {
             @Parameter(description = "Unique license plate", required = true, example = "43A-888.99")
             @RequestParam String licensePlate,
 
-            @Parameter(description = "Number of seats (defaults to 5)", example = "5")
-            @RequestParam(defaultValue = "5") Integer seats,
+            @Parameter(description = "Number of seats, 2–16 (create: defaults to 5; update: unchanged when omitted)", example = "5")
+            @RequestParam(required = false) Integer seats,
 
             @Parameter(
                     description = "Optional new vehicle avatar image",
@@ -136,6 +136,10 @@ public class AdminController {
         Map<AngleCode, MultipartFile> map = new EnumMap<>(AngleCode.class);
         if (request instanceof MultipartHttpServletRequest multipartRequest) {
             for (AngleCode angle : AngleCode.values()) {
+                // Exterior reference photos only: CCCD_FRONT / CCCD_BACK are never vehicle references
+                if (!angle.name().startsWith("ANGLE_")) {
+                    continue;
+                }
                 MultipartFile file = multipartRequest.getFile(angle.name());
                 if (file != null && !file.isEmpty()) {
                     map.put(angle, file);

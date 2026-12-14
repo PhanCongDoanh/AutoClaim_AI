@@ -17,6 +17,7 @@ import com.autoclaim.api.repository.BookingRepository;
 import com.autoclaim.api.repository.DamageDetectionRepository;
 import com.autoclaim.api.repository.InspectionSessionRepository;
 import com.autoclaim.api.repository.VehicleRepository;
+import com.autoclaim.api.validation.LicensePlate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,7 +66,7 @@ public class VehicleService {
 
     public List<VehicleResponseDto> getVehicles(VehicleStatus status, String search) {
         List<Vehicle> vehicles = StringUtils.hasText(search)
-                ? vehicleRepository.findByStatusAndModelContainingIgnoreCaseAndIsDeletedFalse(status, search.trim())
+                ? vehicleRepository.searchActiveByStatus(status, toLikePattern(search), LicensePlate.searchKey(search))
                 : vehicleRepository.findByStatusAndIsDeletedFalse(status);
 
         if (status == VehicleStatus.MAINTENANCE) {
@@ -74,6 +75,15 @@ public class VehicleService {
         return vehicles.stream()
                 .map(this::toVehicleResponseDto)
                 .toList();
+    }
+
+    /** "%term%" with LIKE wildcards escaped (escape char '\\'). */
+    private static String toLikePattern(String search) {
+        String escaped = search.trim()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 
     public VehicleResponseDto getMaintenanceVehicle(UUID vehicleId) {

@@ -13,6 +13,8 @@ import com.autoclaim.api.entity.enums.AngleCode;
 import com.autoclaim.api.entity.enums.RoleName;
 import com.autoclaim.api.entity.enums.VehicleStatus;
 import com.autoclaim.api.exception.BadRequestException;
+import com.autoclaim.api.exception.ConflictException;
+import com.autoclaim.api.exception.DataIntegrityMessages;
 import com.autoclaim.api.exception.ResourceNotFoundException;
 import com.autoclaim.api.exception.StorageException;
 import com.autoclaim.api.exception.UnauthorizedException;
@@ -22,6 +24,9 @@ import com.autoclaim.api.repository.VehicleReferenceImageRepository;
 import com.autoclaim.api.repository.VehicleRepository;
 import com.autoclaim.api.service.S3StorageService;
 import com.autoclaim.api.service.VehicleService;
+import com.autoclaim.api.validation.ImageFileType;
+import com.autoclaim.api.validation.LicensePlate;
+import com.autoclaim.api.validation.PhoneNumber;
 import com.autoclaim.api.validation.StaffEmailDomainPolicy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -33,7 +38,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -47,6 +52,10 @@ import java.util.concurrent.CompletionException;
 public class AdminService {
 
     private static final String VEHICLE_AVATAR_FOLDER = "vehicles/avatars";
+    static final String PLATE_EXISTS = DataIntegrityMessages.PLATE_EXISTS;
+    static final String EMAIL_IN_USE = DataIntegrityMessages.EMAIL_IN_USE;
+    private static final String VEHICLE_NOT_FOUND = "Không tìm thấy xe.";
+    private static final String STAFF_NOT_FOUND = "Không tìm thấy tài khoản nhân viên.";
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -91,27 +100,34 @@ public class AdminService {
             MultipartFile avatar,
             Map<AngleCode, MultipartFile> referenceImages) {
 
-        validateVehicleInputs(model, licensePlate);
-        String trimmedPlate = licensePlate.trim();
+        String cleanModel = VehicleInputs.model(model);
+        VehicleInputs.requirePlate(licensePlate);
+        String plate = LicensePlate.normalize(licensePlate);
+        int finalSeats = VehicleInputs.seats(seats, VehicleInputs.DEFAULT_SEATS);
 
-        if (vehicleRepository.existsByLicensePlateIgnoreCase(trimmedPlate)) {
-            throw new BadRequestException("Vehicle with license plate '%s' already exists".formatted(trimmedPlate));
+        // Check every file before uploading anything, so a bad file leaves nothing in the bucket
+        ImageFileType avatarType = avatar != null && !avatar.isEmpty() ? ImageFileType.require(avatar) : null;
+        Map<AngleCode, ImageFileType> referenceTypes = requireImages(referenceImages);
+
+        if (vehicleRepository.existsActiveByPlate(plate)) {
+            throw new ConflictException(PLATE_EXISTS);
         }
 
-        int finalSeats = (seats != null && seats > 0) ? seats : 5;
-        String avatarUrl = uploadAvatar(avatar);
+        String avatarUrl = uploadAvatar(avatar, avatarType);
 
         Vehicle vehicle = Vehicle.builder()
-                .model(model.trim())
-                .licensePlate(trimmedPlate)
+                .model(cleanModel)
+                .licensePlate(plate)
                 .seats(finalSeats)
                 .avatarUrl(avatarUrl)
                 .status(VehicleStatus.AVAILABLE)
                 .isDeleted(false)
                 .build();
 
+        // A concurrent create with the same plate fails here on uq_vehicles_license_plate_active → 409, rollback
+        // removes the uploaded files (deleteOnRollback)
         Vehicle saved = vehicleRepository.saveAndFlush(vehicle);
-        saveReferenceImages(saved, referenceImages, null);
+        saveReferenceImages(saved, referenceImages, referenceTypes, null);
         return vehicleService.toVehicleResponseDto(saved);
     }
 
@@ -135,23 +151,25 @@ public class AdminService {
             Map<AngleCode, MultipartFile> referenceImages,
             List<AngleCode> deletedAngles) {
 
-        validateVehicleInputs(model, licensePlate);
-        String trimmedPlate = licensePlate.trim();
+        String cleanModel = VehicleInputs.model(model);
+        VehicleInputs.requirePlate(licensePlate);
+        String plate = LicensePlate.normalize(licensePlate);
 
-        Vehicle vehicle = vehicleRepository.findByVehicleIdAndIsDeletedFalse(vehicleId)
-                .orElseThrow(() -> new ResourceNotFoundException("Vehicle", vehicleId));
+        Vehicle vehicle = findActiveVehicle(vehicleId);
+        int finalSeats = VehicleInputs.seats(seats, vehicle.getSeats() != null ? vehicle.getSeats() : VehicleInputs.DEFAULT_SEATS);
 
-        if (vehicleRepository.existsByLicensePlateIgnoreCaseAndVehicleIdNot(trimmedPlate, vehicleId)) {
-            throw new BadRequestException("Vehicle with license plate '%s' already exists".formatted(trimmedPlate));
+        ImageFileType avatarType = avatar != null && !avatar.isEmpty() ? ImageFileType.require(avatar) : null;
+        Map<AngleCode, ImageFileType> referenceTypes = requireImages(referenceImages);
+
+        if (vehicleRepository.existsActiveByPlateExcept(plate, vehicleId)) {
+            throw new ConflictException(PLATE_EXISTS);
         }
 
-        vehicle.setModel(model.trim());
-        vehicle.setLicensePlate(trimmedPlate);
-        if (seats != null && seats > 0) {
-            vehicle.setSeats(seats);
-        }
+        vehicle.setModel(cleanModel);
+        vehicle.setLicensePlate(plate);
+        vehicle.setSeats(finalSeats);
 
-        String newAvatarUrl = uploadAvatar(avatar);
+        String newAvatarUrl = uploadAvatar(avatar, avatarType);
         if (newAvatarUrl != null) {
             // Remove the previous avatar from the bucket only once the new URL is committed.
             s3StorageService.deleteAfterCommit(vehicle.getAvatarUrl());
@@ -159,7 +177,7 @@ public class AdminService {
         }
 
         Vehicle saved = vehicleRepository.saveAndFlush(vehicle);
-        saveReferenceImages(saved, referenceImages, deletedAngles);
+        saveReferenceImages(saved, referenceImages, referenceTypes, deletedAngles);
         return vehicleService.toVehicleResponseDto(saved);
     }
 
@@ -168,15 +186,29 @@ public class AdminService {
             UUID vehicleId,
             Map<AngleCode, MultipartFile> referenceImages,
             List<AngleCode> deletedAngles) {
-        Vehicle vehicle = vehicleRepository.findByVehicleIdAndIsDeletedFalse(vehicleId)
-                .orElseThrow(() -> new ResourceNotFoundException("Vehicle", vehicleId));
-        saveReferenceImages(vehicle, referenceImages, deletedAngles);
+        Vehicle vehicle = findActiveVehicle(vehicleId);
+        Map<AngleCode, ImageFileType> referenceTypes = requireImages(referenceImages);
+        saveReferenceImages(vehicle, referenceImages, referenceTypes, deletedAngles);
         return vehicleService.getReferenceImages(vehicleId);
+    }
+
+    /** Content check (magic bytes, ≤ 5MB) of every reference photo; 400 on the first bad one. */
+    private static Map<AngleCode, ImageFileType> requireImages(Map<AngleCode, MultipartFile> images) {
+        Map<AngleCode, ImageFileType> types = new EnumMap<>(AngleCode.class);
+        if (images != null) {
+            images.forEach((angle, file) -> {
+                if (file != null && !file.isEmpty()) {
+                    types.put(angle, ImageFileType.require(file));
+                }
+            });
+        }
+        return types;
     }
 
     private void saveReferenceImages(
             Vehicle vehicle,
             Map<AngleCode, MultipartFile> referenceImages,
+            Map<AngleCode, ImageFileType> referenceTypes,
             List<AngleCode> deletedAngles) {
 
         if (deletedAngles != null && !deletedAngles.isEmpty()) {
@@ -189,52 +221,61 @@ public class AdminService {
             }
         }
 
-        if (referenceImages != null && !referenceImages.isEmpty()) {
-            List<String> uploadedUrls = Collections.synchronizedList(new ArrayList<>());
-            String folder = "vehicles/references/" + vehicle.getVehicleId();
+        if (referenceTypes.isEmpty()) {
+            return;
+        }
 
-            record UploadedRef(AngleCode angle, String url) {}
-            List<CompletableFuture<UploadedRef>> futures = new ArrayList<>();
+        String folder = "vehicles/references/" + vehicle.getVehicleId();
+        record UploadedRef(AngleCode angle, String url) {}
 
-            for (Map.Entry<AngleCode, MultipartFile> entry : referenceImages.entrySet()) {
-                AngleCode angle = entry.getKey();
-                MultipartFile file = entry.getValue();
-                if (file == null || file.isEmpty()) continue;
+        // Parallel uploads (worker threads have no transaction, so nothing transactional happens in them)
+        Map<AngleCode, CompletableFuture<UploadedRef>> futures = new EnumMap<>(AngleCode.class);
+        referenceTypes.forEach((angle, type) -> futures.put(angle, CompletableFuture.supplyAsync(() ->
+                new UploadedRef(angle, s3StorageService.uploadImage(referenceImages.get(angle), folder, type)))));
 
-                futures.add(CompletableFuture.supplyAsync(() -> {
-                    String url = s3StorageService.uploadFile(file, folder);
-                    uploadedUrls.add(url);
-                    s3StorageService.deleteOnRollback(url);
-                    return new UploadedRef(angle, url);
-                }));
-            }
+        // Wait for ALL uploads (not just until the first failure), so no upload finishes after the cleanup below
+        CompletableFuture.allOf(futures.values().toArray(new CompletableFuture[0]))
+                .exceptionally(ex -> null)
+                .join();
 
-            List<UploadedRef> results;
+        List<UploadedRef> results = new ArrayList<>();
+        Throwable failure = null;
+        for (CompletableFuture<UploadedRef> future : futures.values()) {
             try {
-                results = futures.stream().map(CompletableFuture::join).toList();
+                results.add(future.join());
             } catch (CompletionException ex) {
-                uploadedUrls.forEach(s3StorageService::deleteFileByUrl);
-                Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                if (cause instanceof RuntimeException re) throw re;
-                throw new StorageException("Lỗi khi tải ảnh tham chiếu lên hệ thống lưu trữ", cause);
-            }
-
-            // Save reference image records on the main thread within the active transaction
-            for (UploadedRef refData : results) {
-                Optional<VehicleReferenceImage> existing = vehicleReferenceImageRepository
-                        .findByVehicle_VehicleIdAndAngleCode(vehicle.getVehicleId(), refData.angle());
-                if (existing.isPresent()) {
-                    VehicleReferenceImage ref = existing.get();
-                    s3StorageService.deleteAfterCommit(ref.getImageUrl());
-                    ref.setImageUrl(refData.url());
-                    vehicleReferenceImageRepository.save(ref);
-                } else {
-                    vehicleReferenceImageRepository.save(VehicleReferenceImage.builder()
-                            .vehicle(vehicle)
-                            .angleCode(refData.angle())
-                            .imageUrl(refData.url())
-                            .build());
+                if (failure == null) {
+                    failure = ex.getCause() != null ? ex.getCause() : ex;
                 }
+            }
+        }
+
+        if (failure != null) {
+            // One upload failed: remove the ones of this request that did succeed, then report the error
+            results.forEach(ref -> s3StorageService.deleteFileByUrl(ref.url()));
+            if (failure instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new StorageException("Lỗi khi tải ảnh gốc lên hệ thống lưu trữ", failure);
+        }
+
+        // Back on the request thread, inside the transaction: undo the uploads if it rolls back later
+        s3StorageService.deleteOnRollback(results.stream().map(UploadedRef::url).toList());
+
+        for (UploadedRef refData : results) {
+            Optional<VehicleReferenceImage> existing = vehicleReferenceImageRepository
+                    .findByVehicle_VehicleIdAndAngleCode(vehicle.getVehicleId(), refData.angle());
+            if (existing.isPresent()) {
+                VehicleReferenceImage ref = existing.get();
+                s3StorageService.deleteAfterCommit(ref.getImageUrl());
+                ref.setImageUrl(refData.url());
+                vehicleReferenceImageRepository.save(ref);
+            } else {
+                vehicleReferenceImageRepository.save(VehicleReferenceImage.builder()
+                        .vehicle(vehicle)
+                        .angleCode(refData.angle())
+                        .imageUrl(refData.url())
+                        .build());
             }
         }
     }
@@ -242,9 +283,11 @@ public class AdminService {
     @Transactional
     public StaffResponseDto createStaff(CreateStaffRequest request) {
         String email = staffEmailDomainPolicy.validateAndNormalize(request.email());
-        if (userRepository.existsByEmail(email)) {
-            throw new BadRequestException("User with email '%s' already exists".formatted(email));
+        // Only active accounts count: an email freed by a deleted account can be reused (new identity)
+        if (userRepository.existsActiveByEmail(email)) {
+            throw new ConflictException(EMAIL_IN_USE);
         }
+        String phone = PhoneNumber.normalizeOptional(request.phone());
 
         RoleName roleName = request.roleName() != null ? request.roleName() : RoleName.STAFF;
         Role role = roleRepository.findByRoleName(roleName)
@@ -254,7 +297,7 @@ public class AdminService {
                 .role(role)
                 .name(request.fullName().trim())
                 .email(email)
-                .phone(trimToNull(request.phone()))
+                .phone(phone)
                 .password(passwordEncoder.encode(request.password()))
                 .isDeleted(false)
                 .build();
@@ -265,13 +308,13 @@ public class AdminService {
     @Transactional
     public StaffResponseDto updateStaff(UUID userId, UpdateStaffRequest request) {
         User user = userRepository.findByUserIdAndIsDeletedFalse(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Staff User", userId));
+                .orElseThrow(() -> new ResourceNotFoundException(STAFF_NOT_FOUND));
 
         StaffGuard.checkRoleChange(currentAdminId(), user.getUserId(), user.getRole().getRoleName(),
                 request.roleName(), this::lockAndCountActiveAdmins);
 
         user.setName(request.fullName().trim());
-        user.setPhone(trimToNull(request.phone()));
+        user.setPhone(PhoneNumber.normalizeOptional(request.phone()));
 
         if (request.roleName() != null) {
             Role role = roleRepository.findByRoleName(request.roleName())
@@ -284,12 +327,11 @@ public class AdminService {
 
     @Transactional
     public void deleteVehicle(UUID vehicleId) {
-        Vehicle vehicle = vehicleRepository.findByVehicleIdAndIsDeletedFalse(vehicleId)
-                .orElseThrow(() -> new ResourceNotFoundException("Vehicle", vehicleId));
+        Vehicle vehicle = findActiveVehicle(vehicleId);
 
         if (vehicle.getStatus() == VehicleStatus.RENTED) {
             throw new BadRequestException(
-                    "Cannot delete vehicle %s while it is currently RENTED".formatted(vehicle.getLicensePlate()));
+                    "Không thể xoá xe %s vì xe đang được cho thuê.".formatted(vehicle.getLicensePlate()));
         }
 
         vehicle.setIsDeleted(true);
@@ -299,7 +341,7 @@ public class AdminService {
     @Transactional
     public void deleteStaff(UUID userId) {
         User user = userRepository.findByUserIdAndIsDeletedFalse(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Staff User", userId));
+                .orElseThrow(() -> new ResourceNotFoundException(STAFF_NOT_FOUND));
 
         StaffGuard.checkDelete(currentAdminId(), user.getUserId(), user.getRole().getRoleName(),
                 this::lockAndCountActiveAdmins);
@@ -308,13 +350,9 @@ public class AdminService {
         userRepository.saveAndFlush(user);
     }
 
-    private void validateVehicleInputs(String model, String licensePlate) {
-        if (!StringUtils.hasText(model)) {
-            throw new BadRequestException("Vehicle model is required");
-        }
-        if (!StringUtils.hasText(licensePlate)) {
-            throw new BadRequestException("License plate is required");
-        }
+    private Vehicle findActiveVehicle(UUID vehicleId) {
+        return vehicleRepository.findByVehicleIdAndIsDeletedFalse(vehicleId)
+                .orElseThrow(() -> new ResourceNotFoundException(VEHICLE_NOT_FOUND));
     }
 
     /** The admin performing the request (principal name = email of an active account, set by the JWT filter). */
@@ -334,17 +372,14 @@ public class AdminService {
         return userRepository.lockActiveByRole(RoleName.ADMIN).size();
     }
 
-    private static String trimToNull(String value) {
-        return StringUtils.hasText(value) ? value.trim() : null;
-    }
-
     /** Uploads the avatar (if provided) and schedules its removal should the transaction roll back. */
-    private String uploadAvatar(MultipartFile avatar) {
-        if (avatar == null || avatar.isEmpty()) {
+    private String uploadAvatar(MultipartFile avatar, ImageFileType type) {
+        if (type == null) {
             return null;
         }
-        String url = s3StorageService.uploadFile(avatar, VEHICLE_AVATAR_FOLDER);
-        s3StorageService.deleteOnRollback(List.of(url));
+        // Synchronous upload on the request thread, so the rollback hook is registered in this transaction
+        String url = s3StorageService.uploadImage(avatar, VEHICLE_AVATAR_FOLDER, type);
+        s3StorageService.deleteOnRollback(url);
         return url;
     }
 }

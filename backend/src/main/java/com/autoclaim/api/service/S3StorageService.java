@@ -3,6 +3,7 @@ package com.autoclaim.api.service;
 import com.autoclaim.api.exception.BadRequestException;
 import com.autoclaim.api.exception.FileProcessingException;
 import com.autoclaim.api.exception.StorageException;
+import com.autoclaim.api.validation.ImageFileType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -83,12 +84,21 @@ public class S3StorageService {
         if (file == null || file.isEmpty()) {
             throw new BadRequestException("Cannot upload an empty file");
         }
-
-        String key = buildKey(folder, file.getOriginalFilename());
         String contentType = StringUtils.hasText(file.getContentType())
                 ? file.getContentType()
                 : "application/octet-stream";
+        return put(file, buildKey(folder, file.getOriginalFilename()), contentType, cacheControl);
+    }
 
+    /**
+     * Uploads an image already checked with {@link ImageFileType#require}: Content-Type and file extension come
+     * from the detected type, not from what the client sent.
+     */
+    public String uploadImage(MultipartFile file, String folder, ImageFileType type) {
+        return put(file, buildKey(folder, "image" + type.extension()), type.contentType(), CACHE_PUBLIC_ONE_DAY);
+    }
+
+    private String put(MultipartFile file, String key, String contentType, String cacheControl) {
         PutObjectRequest request = PutObjectRequest.builder()
                 .bucket(bucketName)
                 .key(key)
