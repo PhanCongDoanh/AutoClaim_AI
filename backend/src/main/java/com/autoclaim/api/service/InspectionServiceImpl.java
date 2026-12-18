@@ -29,6 +29,7 @@ import com.autoclaim.api.exception.BadRequestException;
 import com.autoclaim.api.exception.ConflictException;
 import com.autoclaim.api.exception.ResourceNotFoundException;
 import com.autoclaim.api.exception.StorageException;
+import com.autoclaim.api.exception.UnauthorizedException;
 import com.autoclaim.api.exception.ValidationFailedException;
 import com.autoclaim.api.repository.BookingRepository;
 import com.autoclaim.api.repository.DamageDetectionRepository;
@@ -40,6 +41,7 @@ import com.autoclaim.api.repository.VehicleReferenceImageRepository;
 import com.autoclaim.api.repository.VehicleRepository;
 import com.autoclaim.api.config.CccdRetentionProperties;
 import com.autoclaim.api.exception.GoneException;
+import com.autoclaim.api.security.SecurityErrorWriter;
 import com.autoclaim.api.service.retention.CccdRetentionPolicy;
 import com.autoclaim.api.service.validation.SlotSeverityPolicy;
 import lombok.RequiredArgsConstructor;
@@ -79,8 +81,6 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class InspectionServiceImpl implements InspectionService {
-
-    private static final String DEFAULT_STAFF_EMAIL = "staff@autoclaim.com";
 
     /** A PENDING/PROCESSING session older than this may be retried when the AI service has lost it. */
     private static final Duration AI_STUCK_AFTER = Duration.ofMinutes(2);
@@ -1002,20 +1002,14 @@ public class InspectionServiceImpl implements InspectionService {
         }
     }
 
-    /** The logged-in staff member (set by {@code JwtAuthenticationFilter}), else the default staff account. */
+    /** The logged-in user (principal name = email of an active account, set by {@code JwtAuthenticationFilter}). */
     private User resolveCurrentStaff() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication != null && authentication.isAuthenticated()
-                && StringUtils.hasText(authentication.getName())
-                && !"anonymousUser".equals(authentication.getName())) {
-            var userOpt = userRepository.findByEmailAndIsDeletedFalse(authentication.getName());
-            if (userOpt.isPresent()) {
-                return userOpt.get();
-            }
+        String email = authentication != null && authentication.isAuthenticated() ? authentication.getName() : null;
+        if (!StringUtils.hasText(email) || "anonymousUser".equals(email)) {
+            throw new UnauthorizedException(SecurityErrorWriter.LOGIN_REQUIRED);
         }
-
-        return userRepository.findByEmailAndIsDeletedFalse(DEFAULT_STAFF_EMAIL)
-                .or(() -> userRepository.findByIsDeletedFalse().stream().findFirst())
-                .orElseThrow(() -> new ResourceNotFoundException("Staff User", DEFAULT_STAFF_EMAIL));
+        return userRepository.findByEmailAndIsDeletedFalse(email)
+                .orElseThrow(() -> new UnauthorizedException(SecurityErrorWriter.ACCOUNT_DISABLED));
     }
 }
