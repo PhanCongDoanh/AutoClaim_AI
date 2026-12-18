@@ -8,9 +8,11 @@ import com.autoclaim.api.entity.User;
 import com.autoclaim.api.entity.enums.BookingStatus;
 import com.autoclaim.api.exception.BadRequestException;
 import com.autoclaim.api.exception.ResourceNotFoundException;
+import com.autoclaim.api.exception.UnauthorizedException;
 import com.autoclaim.api.repository.BookingExtensionRepository;
 import com.autoclaim.api.repository.BookingRepository;
 import com.autoclaim.api.repository.UserRepository;
+import com.autoclaim.api.security.SecurityErrorWriter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.Authentication;
@@ -88,15 +90,11 @@ public class BookingService {
 
     private User resolveCurrentUser() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication != null && authentication.isAuthenticated()
-                && StringUtils.hasText(authentication.getName())
-                && !"anonymousUser".equals(authentication.getName())) {
-            var userOpt = userRepository.findByEmailAndIsDeletedFalse(authentication.getName());
-            if (userOpt.isPresent()) {
-                return userOpt.get();
-            }
+        String email = authentication != null && authentication.isAuthenticated() ? authentication.getName() : null;
+        if (!StringUtils.hasText(email) || "anonymousUser".equals(email)) {
+            throw new UnauthorizedException(SecurityErrorWriter.LOGIN_REQUIRED);
         }
-        return userRepository.findByIsDeletedFalse().stream().findFirst()
-                .orElseThrow(() -> new ResourceNotFoundException("User", "active"));
+        return userRepository.findByEmailAndIsDeletedFalse(email)
+                .orElseThrow(() -> new UnauthorizedException(SecurityErrorWriter.ACCOUNT_DISABLED));
     }
 }

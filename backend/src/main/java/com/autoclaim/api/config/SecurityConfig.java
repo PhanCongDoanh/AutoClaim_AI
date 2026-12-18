@@ -60,6 +60,10 @@ public class SecurityConfig {
                         .accessDeniedHandler((request, response, deniedException) -> errorWriter.write(
                                 request, response, HttpStatus.FORBIDDEN, SecurityErrorWriter.FORBIDDEN)))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers("/error").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                        .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/vehicles/*/maintenance").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/vehicles/*/complete-maintenance").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/admin/cccd-retention/run").hasRole("ADMIN")
@@ -67,7 +71,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/admin/bookings/*/cccd-hold").hasRole("ADMIN")
                         // Staff / vehicle management, admin history: every admin API needs an ADMIN account
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                        .anyRequest().permitAll());
+                        .requestMatchers("/api/v1/statistics", "/api/v1/statistics/**").hasRole("ADMIN")
+                        .requestMatchers("/api/**").hasAnyRole("STAFF", "ADMIN")
+                        .anyRequest().authenticated());
 
         return http.build();
     }
